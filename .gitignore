@@ -1,0 +1,30 @@
+# Keep external plugin repository completely separate
+/plugin-repo/
+
+# Go binaries and test artifacts
+/mov-tui
+/mov-tui.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+/dist/
+
+# Local runtime, database, logs, and environment files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+.env
+.env.*
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
