@@ -319,7 +319,7 @@ func (m *Manager) ResolveStreamsForMedia(ctx context.Context, providerID string,
 	if !sp.SupportsStream() {
 		return nil, nil, &domain.PluginError{
 			Code:    domain.ErrNotFound,
-			Message: fmt.Sprintf("addon %q hanya menyediakan katalog/metadata (tanpa stream). Tambahkan Stremio stream addon di tab Repos [a]", sp.Manifest().Name),
+			Message: fmt.Sprintf("addon %q only provides catalog/metadata (no streams). Add a Stremio stream addon in the Repos tab [a]", sp.Manifest().Name),
 		}
 	}
 	return nil, nil, nil
@@ -494,7 +494,7 @@ func (m *Manager) ResolveStreamsProgressive(
 		}
 		return nil, nil, &domain.PluginError{
 			Code:    domain.ErrNotFound,
-			Message: fmt.Sprintf("Tidak ada plugin kategori %q yang aktif", spec.Category),
+			Message: fmt.Sprintf("no active plugins for category %q", spec.Category),
 		}
 	}
 

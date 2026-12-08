@@ -177,7 +177,7 @@ func TestResolveStreamsRoutesFromCatalogAddonToStreamAddons(t *testing.T) {
 		IMDbID:     "tt0137523",
 		MediaType:  domain.MediaMovie,
 	}, domain.Episode{EpisodeKey: "tt0137523"})
-	if err == nil || !strings.Contains(err.Error(), "katalog/metadata") {
+	if err == nil || !strings.Contains(err.Error(), "catalog/metadata") {
 		t.Fatalf("expected catalog-only guidance error when no stream addon is active, got %v", err)
 	}
 

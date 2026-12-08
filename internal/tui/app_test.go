@@ -162,7 +162,7 @@ func TestViewportDimensionsAndLineWidthsAcrossBreakpoints(t *testing.T) {
 	}
 	m.homeSeq = 1
 	m.Update(homeLoadedMsg{providerID: "p1", seq: 1, res: domain.PageResult[domain.MediaSummary]{Items: items, NextPage: "2"}})
-	m.details = domain.MediaDetails{ID: "id-1", Title: items[0].Title, MediaType: domain.MediaMovie, Synopsis: strings.Repeat("Sinopsis panjang untuk pengujian wrapping. ", 6)}
+	m.details = domain.MediaDetails{ID: "id-1", Title: items[0].Title, MediaType: domain.MediaMovie, Synopsis: strings.Repeat("Long synopsis for text wrapping tests. ", 6)}
 	m.episodes = eps
 	m.detProvider = "p1"
 
@@ -1489,7 +1489,7 @@ func TestPlayLoadingModalLifecycleAndCancel(t *testing.T) {
 		t.Fatalf("expected outside click NOT to dismiss modalPlayLoading")
 	}
 
-	// Click [ Batal (Esc) ] button.
+	// Click [ Cancel (Esc) ] button.
 	var cancelHit *hitRegion
 	for i := range frame.hits {
 		if frame.hits[i].kind == hitPlayCancel {

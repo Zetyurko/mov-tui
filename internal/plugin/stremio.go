@@ -576,7 +576,7 @@ func (s *StremioProvider) GetStreams(ctx context.Context, mediaID, episodeKey st
 	if !s.rawManifest.HasResource("stream") {
 		return nil, &domain.PluginError{
 			Code:    domain.ErrNotFound,
-			Message: fmt.Sprintf("addon %q hanya menyediakan katalog/metadata (tanpa stream); tambahkan Stremio stream addon di tab Repos", s.manifest.Name),
+			Message: fmt.Sprintf("addon %q only provides catalog/metadata (no streams); add a Stremio stream addon in the Repos tab", s.manifest.Name),
 		}
 	}
 	mType, rawID := splitStremioID(mediaID, s.rawManifest.Types)

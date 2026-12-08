@@ -85,7 +85,7 @@ func (m *Manager) AddSource(ctx context.Context, rawURL string) (AddSourceResult
 	var res AddSourceResult
 	trimmed := strings.Trim(strings.TrimSpace(rawURL), `"'`)
 	if strings.HasPrefix(strings.ToLower(trimmed), "cloudstreamrepo://") {
-		return res, errors.New("repo CloudStream (cloudstreamrepo:// / .cs3) membutuhkan runtime Android/Kotlin dan tidak kompatibel; gunakan Stremio manifest.json atau repo.json JS")
+		return res, errors.New("CloudStream repositories (cloudstreamrepo:// / .cs3) require an Android/Kotlin runtime and are not compatible; use a Stremio manifest.json or JS repo.json")
 	}
 	if strings.HasSuffix(strings.ToLower(trimmed), ".js") {
 		return m.addStandaloneJSPlugin(ctx, trimmed)
@@ -156,16 +156,16 @@ func looksLikeHTML(raw []byte) bool {
 
 func detectUnsupportedRepoReason(raw []byte) string {
 	if looksLikeHTML(raw) {
-		return "URL mengembalikan halaman HTML, bukan JSON repo.json atau Stremio manifest.json"
+		return "URL returned an HTML page instead of a repo.json or Stremio manifest.json"
 	}
 	var csProbe struct {
 		PluginLists []json.RawMessage `json:"pluginLists"`
 	}
 	if err := json.Unmarshal(raw, &csProbe); err == nil && len(csProbe.PluginLists) > 0 {
-		return "URL ini adalah repo CloudStream (pluginLists/.cs3) yang butuh runtime Android/Kotlin; gunakan Stremio addon manifest.json atau repo.json JS"
+		return "this URL is a CloudStream repository (pluginLists/.cs3) requiring an Android/Kotlin runtime; use a Stremio addon manifest.json or JS repo.json"
 	}
 	if bytes.HasPrefix(raw, []byte("[")) && bytes.Contains(raw, []byte(".cs3")) {
-		return "URL ini adalah daftar plugin CloudStream (.cs3) yang butuh runtime Android/Kotlin; gunakan Stremio addon manifest.json atau repo.json JS"
+		return "this URL is a CloudStream plugin list (.cs3) requiring an Android/Kotlin runtime; use a Stremio addon manifest.json or JS repo.json"
 	}
 	return ""
 }
@@ -529,7 +529,7 @@ func (m *Manager) DeleteRepo(repoURL string) error {
 	}
 	idx := slices.IndexFunc(repos, func(r domain.RepoRecord) bool { return r.URL == repoURL })
 	if idx < 0 {
-		return fmt.Errorf("repository %q tidak ditemukan", repoURL)
+		return fmt.Errorf("repository %q not found", repoURL)
 	}
 	repos = append(repos[:idx], repos[idx+1:]...)
 	return writeJSONAtomic(m.paths.ReposFile, repos)
@@ -546,11 +546,11 @@ func (m *Manager) RemovePlugin(id string) error {
 	}
 	idx := slices.IndexFunc(st.Plugins, func(p domain.PluginState) bool { return p.ID == id })
 	if idx < 0 {
-		return fmt.Errorf("plugin %q tidak ditemukan di state", id)
+		return fmt.Errorf("plugin %q not found in state", id)
 	}
 	target := st.Plugins[idx]
 	if target.IsLocal {
-		return fmt.Errorf("plugin lokal %q hanya dapat dihapus dari folder local", id)
+		return fmt.Errorf("local plugin %q can only be removed from the local folder", id)
 	}
 	st.Plugins = append(st.Plugins[:idx], st.Plugins[idx+1:]...)
 	if err := writeJSONAtomic(m.paths.PluginsStateFile, st); err != nil {

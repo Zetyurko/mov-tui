@@ -582,7 +582,7 @@ func (a *AnimeAggregator) GetEpisodes(ctx context.Context, mediaID string, _ str
 func (a *AnimeAggregator) GetStreams(_ context.Context, _ string, _ string) ([]domain.StreamSource, error) {
 	return nil, &domain.PluginError{
 		Code:    domain.ErrNotFound,
-		Message: "Anime Aggregator mengumpulkan stream secara progresif via Manager.ResolveStreamsProgressive",
+		Message: "Anime Aggregator resolves streams progressively via Manager.ResolveStreamsProgressive",
 	}
 }
 

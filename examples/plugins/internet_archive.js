@@ -1,5 +1,5 @@
-// Reference provider berbasis API publik resmi Internet Archive (domain publik).
-// Catatan: Archive.org menyajikan file langsung (.mp4 / .ogv) melalui /download/<id>/<file>.
+// Reference provider powered by the official public Internet Archive API (public domain).
+// Note: archive.org serves direct media files (.mp4 / .ogv) via /download/<id>/<file>.
 
 plugin.register({
   apiVersion: 1,

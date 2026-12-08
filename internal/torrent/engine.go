@@ -404,7 +404,7 @@ waitMetadata:
 			_ = client.Close()
 			_ = removeDirWithRetry(sessionDir)
 			if errors.Is(metaCtx.Err(), context.DeadlineExceeded) {
-				return nil, fmt.Errorf("timeout %s menunggu metadata torrent/peer", e.cfg.MetadataTimeout)
+				return nil, fmt.Errorf("timed out after %s waiting for torrent metadata/peers", e.cfg.MetadataTimeout)
 			}
 			return nil, metaCtx.Err()
 		}

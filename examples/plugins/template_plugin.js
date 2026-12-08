@@ -1,5 +1,5 @@
-// Template resmi plugin mov-tui (apiVersion: 1).
-// Catatan: seluruh fungsi bridge (http.get/post, html.parse, dll.) berjalan SINKRON.
+// Official mov-tui plugin template (apiVersion: 1).
+// Note: all bridge functions (http.get/post, html.parse, etc.) execute SYNCHRONOUSLY.
 
 plugin.register({
   apiVersion: 1,
@@ -38,11 +38,11 @@ plugin.register({
       title: "Sample Public Film",
       mediaType: "movie",
       year: 2024,
-      synopsis: "Contoh metadata plugin."
+      synopsis: "Sample plugin metadata."
     };
   },
 
-  // Wajib terpisah dari getDetails. Untuk film, kembalikan 1 episode dengan episodeKey: "main".
+  // Required and separate from getDetails. For movies, return 1 episode with episodeKey: "main".
   getEpisodes(mediaId, page) {
     return {
       items: [

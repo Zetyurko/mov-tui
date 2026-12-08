@@ -1,22 +1,22 @@
 # `mov-tui` Plugin & Extractor API (`apiVersion: 1`)
 
-Dokumen ini mendefinisikan kontrak resmi untuk plugin provider dan JS extractor pada `mov-tui` (`apiVersion: 1`).
+This document defines the official contract for provider plugins and JS extractors in `mov-tui` (`apiVersion: 1`).
 
-## Karakteristik Runtime
+## Runtime Characteristics
 
-- **Engine:** Embedded JavaScript ES6+ (`dop251/goja`) tersandbox.
-- **Eksekusi Sinkron:** Tidak ada *event loop* atau `async/await`. Seluruh fungsi bridge (`http.get`, `http.post`, dll.) berjalan **sinkron** dan mengembalikan hasil langsung.
-- **Isolasi & Thread-Safety:** Setiap file `.js` dikompilasi sekali saat load, lalu setiap pemanggilan (`getHome`, `search`, `getDetails`, `getEpisodes`, `getStreams`) dijalankan pada instance VM baru yang bersih. **Jangan** mengandalkan variabel global mutable lintas pemanggilan.
-- **Keamanan (Sandbox & SSRF):**
-  - Tidak ada akses `require`, filesystem, environment variable, maupun eksekusi proses OS.
-  - Seluruh request HTTP dilindungi SSRF guard pada level koneksi TCP (`Dialer.Control`) dengan `Proxy: nil`, memblokir loopback, link-local, multicast, IP privat RFC1918/ULA, dan CGNAT `100.64.0.0/10` secara default.
-  - Untuk plugin server LAN pribadi atau pengujian lokal, aktifkan `allow_private` di konfigurasi plugin atau flag `--allow-private` pada `mov-tui plugin test`.
+- **Engine:** Sandboxed embedded JavaScript ES6+ (`dop251/goja`).
+- **Synchronous Execution:** There is no *event loop* or `async/await`. All bridge functions (`http.get`, `http.post`, etc.) execute **synchronously** and return results directly.
+- **Isolation & Thread-Safety:** Each `.js` file is compiled once on load, and every invocation (`getHome`, `search`, `getDetails`, `getEpisodes`, `getStreams`) runs in a fresh, clean VM instance. **Do not** rely on mutable global state across calls.
+- **Security (Sandbox & SSRF):**
+  - No access to `require`, filesystem, environment variables, or OS process execution.
+  - All HTTP requests are protected by a TCP-level SSRF guard (`Dialer.Control`) with `Proxy: nil`, blocking loopback, link-local, multicast, RFC1918/ULA private IPs, and CGNAT `100.64.0.0/10` by default.
+  - For private LAN servers or local testing, enable `allow_private` in the plugin config or pass `--allow-private` to `mov-tui plugin test`.
 
 ---
 
-## Registrasi Plugin Provider
+## Provider Plugin Registration
 
-Setiap plugin wajib memanggil `plugin.register({...})` pada top-level script:
+Every plugin must call `plugin.register({...})` at the top level of the script:
 
 ```js
 plugin.register({
@@ -30,7 +30,7 @@ plugin.register({
     home: true
   },
 
-  // Opsional jika capabilities.home === false
+  // Optional if capabilities.home === false
   getHome(page) {
     return { items: [], nextPage: "" };
   },
@@ -42,15 +42,15 @@ plugin.register({
   getDetails(mediaId) {
     return {
       id: mediaId,
-      title: "Judul",
+      title: "Title",
       mediaType: "movie",
       year: 2024,
       posterUrl: "https://...",
-      synopsis: "Sinopsis singkat."
+      synopsis: "Short synopsis."
     };
   },
 
-  // Wajib dan terpisah dari getDetails. Untuk film, kembalikan 1 episode dengan episodeKey: "main".
+  // Required and separate from getDetails. For movies, return 1 episode with episodeKey: "main".
   getEpisodes(mediaId, page) {
     return {
       items: [
@@ -73,7 +73,7 @@ plugin.register({
         qualityLabel: "1080p",
         server: "Main CDN",
         format: "mp4",
-        seeders: 0, // opsional, khusus format "torrent"
+        seeders: 0, // optional, for format "torrent"
         headers: { Referer: "https://example.com/" },
         subtitles: [
           { url: "https://cdn.example.com/en.vtt", lang: "en", label: "English" }
@@ -84,42 +84,42 @@ plugin.register({
 });
 ```
 
-### Aturan Tipe & Field
-- `apiVersion`: wajib `1`. Versi lain ditolak dengan error `UNSUPPORTED_API_VERSION`.
-- `page`: string halaman (pemanggilan awal menerima `"1"`). Kembalikan `nextPage: ""` (atau hilangkan) jika sudah halaman terakhir.
-- `mediaType`: salah satu dari `"movie"`, `"series"`, `"anime"`, `"other"`.
-- `episodeKey`: pengenal unik episode **di dalam** sebuah `mediaId` (mis. `"main"`, `"s01e01"`). `getStreams(mediaId, episodeKey)` selalu menerima keduanya.
-- `StreamSource.quality`: integer piksel vertikal (`1080`, `720`, `480`, `0` untuk auto/unknown). `qualityLabel` opsional untuk tampilan UI.
-- `StreamSource.format`: `"mp4"`, `"hls"`, `"dash"`, atau `"embed"`.
-  - Jika `"hls"`, Go core otomatis memecah master playlist `.m3u8` menjadi opsi kualitas bila tersedia.
-  - Jika `"embed"`, Go core menjalankan `ExtractorRegistry` (Go + JS extractor). Kandidat `"embed"` yang gagal di-resolve dibuang sebelum sampai ke `mpv`.
+### Type & Field Rules
+- `apiVersion`: must be `1`. Any other version is rejected with `UNSUPPORTED_API_VERSION`.
+- `page`: page string (initial calls receive `"1"`). Return `nextPage: ""` (or omit it) on the last page.
+- `mediaType`: one of `"movie"`, `"series"`, `"anime"`, `"other"`.
+- `episodeKey`: unique episode identifier **within** a `mediaId` (e.g., `"main"`, `"s01e01"`). `getStreams(mediaId, episodeKey)` always receives both.
+- `StreamSource.quality`: vertical pixel integer (`1080`, `720`, `480`, `0` for auto/unknown). `qualityLabel` is optional for UI display.
+- `StreamSource.format`: `"mp4"`, `"hls"`, `"dash"`, `"torrent"`, or `"embed"`.
+  - If `"hls"`, the Go core automatically expands master `.m3u8` playlists into quality variants when available.
+  - If `"embed"`, the Go core runs `ExtractorRegistry` (Go + JS extractors). Failed `"embed"` candidates are dropped before reaching `mpv`.
 
 ---
 
-## Error Baku (`PluginError`)
+## Standard Errors (`PluginError`)
 
-Plugin dapat melempar error terstruktur agar UI dan `plugin test` menampilkan alasan spesifik:
+Plugins can throw structured errors so the UI and `plugin test` display specific failure reasons:
 
 ```js
-throw new PluginError("RATE_LIMITED", "Terlalu banyak permintaan, coba lagi nanti");
+throw new PluginError("RATE_LIMITED", "Too many requests, please try again later");
 ```
 
-Kode error yang didukung:
+Supported error codes:
 - `PARSE_FAILED`
 - `RATE_LIMITED`
 - `NOT_FOUND`
 - `NETWORK_ERROR`
-- `INVALID_RESPONSE` (juga dihasilkan otomatis oleh core bila tipe return JS tidak sesuai kontrak)
+- `INVALID_RESPONSE` (also generated automatically by the core if a JS return type violates the contract)
 
 ---
 
-## Bridge API Tersedia di JS
+## Available JS Bridge APIs
 
 - `http.get(url, opts?)` / `http.post(url, opts?)`
   - `opts`: `{ headers?: Record<string,string>, body?: string, bodyBase64?: string, timeoutMs?: number }`
-  - Return: `{ status: number, headers: Record<string,string>, body: string, finalUrl: string, bodyBase64(): string, json(): any }`
+  - Returns: `{ status: number, headers: Record<string,string>, body: string, finalUrl: string, bodyBase64(): string, json(): any }`
 - `html.parse(htmlString)`
-  - Return `Document` (`goquery`): `select(css)` -> `Selection`, `selectFirst(css)` -> `Element`, `text()`, `html()`.
+  - Returns `Document` (`goquery`): `select(css)` -> `Selection`, `selectFirst(css)` -> `Element`, `text()`, `html()`.
   - `Selection`: `length`, `get(idx)`, `first()`, `each(fn(el, idx))`, `map(fn(el, idx))`, `text()`, `attr(name)`.
   - `Element`: `select(css)`, `selectFirst(css)`, `text()`, `html()`, `attr(name)`.
 - `crypto`:
@@ -129,14 +129,14 @@ Kode error yang didukung:
 - `url`:
   - `encode(str)`, `decode(str)`, `resolve(baseUrl, relativeUrl)`
 - `m3u8.parse(playlistText, baseUrl)`:
-  - Return `{ isMaster: boolean, variants: [{ url, quality, qualityLabel, bandwidth }], subtitles: [{ url, lang, label }] }`.
+  - Returns `{ isMaster: boolean, variants: [{ url, quality, qualityLabel, bandwidth }], subtitles: [{ url, lang, label }] }`.
 - `console.log(...)`, `console.warn(...)`, `console.error(...)`
 
 ---
 
 ## JS Extractor (`extractor.register`)
 
-Repository juga dapat mendistribusikan script extractor mandiri:
+Repositories may also distribute standalone extractor scripts:
 
 ```js
 extractor.register({
@@ -164,7 +164,7 @@ extractor.register({
 
 ---
 
-## Skema `repo.json`
+## `repo.json` Schema
 
 ```json
 {
@@ -181,7 +181,7 @@ extractor.register({
       "categories": ["movie"],
       "description": "Public domain films from archive.org",
       "url": "https://example.com/plugins/internet_archive.js",
-      "sha256": "<hex-sha256-wajib>"
+      "sha256": "<required-hex-sha256>"
     }
   ],
   "extractors": [
@@ -191,7 +191,7 @@ extractor.register({
       "name": "Example Embed",
       "version": "1.0.0",
       "url": "https://example.com/extractors/example_embed.js",
-      "sha256": "<hex-sha256-wajib>"
+      "sha256": "<required-hex-sha256>"
     }
   ]
 }
