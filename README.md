@@ -88,6 +88,17 @@ Run `mov-tui` in any terminal to open the interactive TUI, or use the CLI subcom
 | `mov-tui doctor [--json]` | Inspect `mpv`, `ffmpeg` (optional), XDG directories, config, and SQLite health |
 | `mov-tui version [--json]` | Print version, commit, OS/Arch, and plugin API version |
 
+### Plugin Repositories
+
+`mov-tui` ships without bundled providers. To install community plugins (from [`Zetyurko-2/mov-tui-plugins`](https://github.com/Zetyurko-2/mov-tui-plugins)), register the repository manifest and sync it:
+
+```bash
+mov-tui repo add https://raw.githubusercontent.com/Zetyurko-2/mov-tui-plugins/main/repo.json
+mov-tui repo update
+```
+
+You can also add or toggle repositories and individual plugins directly inside the TUI under the **Repos** tab (`4`).
+
 ---
 
 ## Keyboard Shortcuts
