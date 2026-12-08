@@ -181,6 +181,7 @@ func TestPlayFallsBackOnHandshakeTimeout(t *testing.T) {
 	var attempts int
 	p := NewWithLauncher("mpv", func(ctx context.Context, _ string, args []string) (ProcessHandle, error) {
 		attempts++
+		attempt := attempts
 		ipcPath := extractIPCArg(args)
 		ln, err := listenMockIPC(ipcPath)
 		if err != nil {
@@ -199,7 +200,7 @@ func TestPlayFallsBackOnHandshakeTimeout(t *testing.T) {
 				for sc.Scan() {
 				}
 			}()
-			if attempts == 1 {
+			if attempt == 1 {
 				// Hang forever without sending playback-restart -> handshake timeout.
 				<-proc.done
 				return

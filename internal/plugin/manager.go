@@ -506,6 +506,7 @@ func (m *Manager) ResolveStreamsProgressive(
 
 	var (
 		resMu      sync.Mutex
+		eventMu    sync.Mutex
 		completed  int
 		allStreams []domain.StreamSource
 		warnings   []string
@@ -531,8 +532,6 @@ func (m *Manager) ResolveStreamsProgressive(
 			tagged, err := m.resolveSingleAggTarget(tCtx, ext, target, det, ep, queryTitles)
 
 			resMu.Lock()
-			completed++
-			curDone := completed
 			if err != nil {
 				warnings = append(warnings, fmt.Sprintf("%s: %v", shortProviderName(mf.Name), err))
 			} else if len(tagged) > 0 {
@@ -540,6 +539,9 @@ func (m *Manager) ResolveStreamsProgressive(
 			}
 			resMu.Unlock()
 
+			eventMu.Lock()
+			completed++
+			curDone := completed
 			if onEvent != nil && ctx.Err() == nil {
 				onEvent(StreamProgressEvent{
 					ProviderID:   mf.ID,
@@ -551,6 +553,7 @@ func (m *Manager) ResolveStreamsProgressive(
 					Done:         false,
 				})
 			}
+			eventMu.Unlock()
 		}()
 	}
 	wg.Wait()

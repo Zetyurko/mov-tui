@@ -261,6 +261,7 @@ func connectAndObserve(
 
 	type readMsg struct {
 		ev  ipcEvent
+		eof bool
 		err error
 	}
 	msgCh := make(chan readMsg, 16)
@@ -274,7 +275,7 @@ func connectAndObserve(
 			}
 			msgCh <- readMsg{ev: ev}
 		}
-		msgCh <- readMsg{err: scanner.Err()}
+		msgCh <- readMsg{eof: true, err: scanner.Err()}
 	}()
 
 	// Subscribe to time-pos, duration, and pause changes asynchronously so a synchronous
@@ -311,6 +312,8 @@ func connectAndObserve(
 		}
 	}
 
+	var observeWriteErr error
+
 	for {
 		var timeoutCh <-chan time.Time
 		if !state.Started {
@@ -321,14 +324,16 @@ func connectAndObserve(
 			emit(true)
 			return state, ctx.Err()
 		case wErr := <-writeErrCh:
-			if !state.Started {
-				return state, wErr
-			}
+			observeWriteErr = wErr
+			writeErrCh = nil
 		case <-timeoutCh:
 			return state, fmt.Errorf("mpv playback handshake timed out after %s", handshakeTimeout)
 		case msg := <-msgCh:
-			if msg.err != nil {
+			if msg.eof || msg.err != nil {
 				emit(true)
+				if !state.Started && state.EndReason == "" && observeWriteErr != nil {
+					return state, observeWriteErr
+				}
 				if state.EndReason == "" {
 					if state.Started {
 						state.EndReason = EndReasonQuit
