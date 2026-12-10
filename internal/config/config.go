@@ -120,7 +120,7 @@ func Default() Config {
 			AllowPrivate:        []string{},
 		},
 		Subtitles: SubtitleConfig{
-			Languages: []string{"id", "ind", "en", "eng"},
+			Languages: []string{"en", "eng"},
 			AutoFetch: true,
 			AutoSync:  "auto",
 			Sources:   []string{"opensubtitles-plus", "opensubtitles-rest", "opensubtitles-v3"},

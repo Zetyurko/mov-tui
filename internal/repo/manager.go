@@ -224,6 +224,8 @@ func (m *Manager) saveRepoRecord(repoURL string, mf domain.RepoManifest) error {
 		URL:         repoURL,
 		Name:        mf.Name,
 		Description: mf.Description,
+		Plugins:     append([]domain.RepoPluginEntry(nil), mf.Plugins...),
+		Extractors:  append([]domain.RepoExtractorEntry(nil), mf.Extractors...),
 		UpdatedAt:   time.Now().UTC(),
 	}
 	idx := slices.IndexFunc(repos, func(r domain.RepoRecord) bool { return r.URL == repoURL })
@@ -313,6 +315,145 @@ func (m *Manager) SyncStremioAddons(ctx context.Context) []string {
 		}
 	}
 	return warnings
+}
+
+// SyncResult summarizes a full remote repository, JS plugin, extractor, and Stremio addon sync.
+type SyncResult struct {
+	ReposSynced       int
+	PluginsUpdated    int
+	ExtractorsUpdated int
+	AddonsSynced      int
+	Warnings          []string
+}
+
+// SyncAll refreshes all registered repositories, updates installed repo-owned plugins and extractors
+// when their manifest hash/version/URL changes, updates standalone remote JS plugins, and refreshes
+// installed Stremio addons.
+func (m *Manager) SyncAll(ctx context.Context) (SyncResult, error) {
+	var res SyncResult
+	repos, err := m.ListRepos()
+	if err != nil {
+		return res, err
+	}
+
+	for _, r := range repos {
+		mf, err := m.AddRepo(ctx, r.URL)
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("repo %s: %v", r.Name, err))
+			continue
+		}
+		res.ReposSynced++
+
+		pluginByID := make(map[string]domain.RepoPluginEntry, len(mf.Plugins))
+		for _, entry := range mf.Plugins {
+			pluginByID[entry.ID] = entry
+		}
+		extByID := make(map[string]domain.RepoExtractorEntry, len(mf.Extractors))
+		for _, entry := range mf.Extractors {
+			extByID[entry.ID] = entry
+		}
+
+		st, err := m.LoadState()
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("state %s: %v", r.Name, err))
+			continue
+		}
+		for _, p := range st.Plugins {
+			if p.IsLocal || p.RepoURL != r.URL {
+				continue
+			}
+			entry, ok := pluginByID[p.ID]
+			if !ok {
+				continue
+			}
+			hashChanged := entry.SHA256 != "" && !strings.EqualFold(entry.SHA256, p.SHA256)
+			if !hashChanged && entry.Version == p.Version && entry.URL == p.SourceURL {
+				continue
+			}
+			if _, err := m.InstallPlugin(ctx, r.URL, entry, false); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("plugin %s: %v", p.ID, err))
+				continue
+			}
+			res.PluginsUpdated++
+		}
+		for _, e := range st.Extractors {
+			if e.IsLocal || e.RepoURL != r.URL {
+				continue
+			}
+			entry, ok := extByID[e.ID]
+			if !ok {
+				continue
+			}
+			hashChanged := entry.SHA256 != "" && !strings.EqualFold(entry.SHA256, e.SHA256)
+			if !hashChanged && entry.Version == e.Version {
+				continue
+			}
+			if _, err := m.InstallExtractor(ctx, r.URL, entry, false); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("extractor %s: %v", e.ID, err))
+				continue
+			}
+			res.ExtractorsUpdated++
+		}
+	}
+
+	st, err := m.LoadState()
+	if err != nil {
+		return res, err
+	}
+	for _, p := range st.Plugins {
+		if p.IsLocal || p.Kind == "stremio" || p.RepoURL != "" {
+			continue
+		}
+		lowerURL := strings.ToLower(strings.TrimSpace(p.SourceURL))
+		if !strings.HasPrefix(lowerURL, "http://") && !strings.HasPrefix(lowerURL, "https://") {
+			continue
+		}
+		raw, actualHash, err := m.downloadAndVerify(ctx, p.SourceURL, "")
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("plugin %s: %v", p.ID, err))
+			continue
+		}
+		if strings.EqualFold(actualHash, p.SHA256) {
+			continue
+		}
+		jp, err := plugin.CompileJSProvider(p.ID+".js", string(raw), plugin.SandboxOptions{
+			ExecTimeout:  10 * time.Second,
+			HTTPTimeout:  5 * time.Second,
+			AllowPrivate: p.AllowPrivate || m.allowPrivate,
+		})
+		if err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("plugin %s: %v", p.ID, err))
+			continue
+		}
+		mf := jp.Manifest()
+		if mf.APIVersion != domain.CurrentPluginAPIVersion {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("plugin %s: unsupported apiVersion %d", p.ID, mf.APIVersion))
+			continue
+		}
+		if _, err := m.saveJSPlugin("", domain.RepoPluginEntry{
+			ID:           mf.ID,
+			Name:         mf.Name,
+			Version:      mf.Version,
+			APIVersion:   mf.APIVersion,
+			Categories:   append([]string(nil), mf.Categories...),
+			URL:          p.SourceURL,
+			AllowPrivate: p.AllowPrivate || m.allowPrivate,
+		}, raw, actualHash); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("plugin %s: %v", p.ID, err))
+			continue
+		}
+		res.PluginsUpdated++
+	}
+
+	for _, p := range st.Plugins {
+		if p.Kind == "stremio" && strings.TrimSpace(p.SourceURL) != "" {
+			res.AddonsSynced++
+		}
+	}
+	if res.AddonsSynced > 0 {
+		res.Warnings = append(res.Warnings, m.SyncStremioAddons(ctx)...)
+	}
+	return res, nil
 }
 
 // InstallPlugin downloads a remote plugin, enforces sha256 + apiVersion + compilation,
@@ -518,7 +659,8 @@ func (m *Manager) RollbackPlugin(id string) error {
 	return atomicWriteWithBackup(targetPath, raw)
 }
 
-// DeleteRepo removes a repository record from DataDir/repos.json by URL.
+// DeleteRepo removes a repository record from DataDir/repos.json by URL and uninstalls
+// all non-local plugins and extractors belonging to that repository.
 func (m *Manager) DeleteRepo(repoURL string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -532,10 +674,53 @@ func (m *Manager) DeleteRepo(repoURL string) error {
 		return fmt.Errorf("repository %q not found", repoURL)
 	}
 	repos = append(repos[:idx], repos[idx+1:]...)
-	return writeJSONAtomic(m.paths.ReposFile, repos)
+	if err := writeJSONAtomic(m.paths.ReposFile, repos); err != nil {
+		return err
+	}
+
+	st, err := m.loadStateLocked()
+	if err != nil {
+		return err
+	}
+	var removedPaths []string
+	keptPlugins := make([]domain.PluginState, 0, len(st.Plugins))
+	for _, p := range st.Plugins {
+		if !p.IsLocal && p.RepoURL == repoURL {
+			if strings.TrimSpace(p.FilePath) != "" {
+				removedPaths = append(removedPaths, p.FilePath)
+			}
+			continue
+		}
+		keptPlugins = append(keptPlugins, p)
+	}
+	keptExtractors := make([]domain.ExtractorState, 0, len(st.Extractors))
+	for _, e := range st.Extractors {
+		if !e.IsLocal && e.RepoURL == repoURL {
+			if strings.TrimSpace(e.FilePath) != "" {
+				removedPaths = append(removedPaths, e.FilePath)
+			}
+			continue
+		}
+		keptExtractors = append(keptExtractors, e)
+	}
+	if len(keptPlugins) != len(st.Plugins) || len(keptExtractors) != len(st.Extractors) {
+		st.Plugins = keptPlugins
+		st.Extractors = keptExtractors
+		if err := writeJSONAtomic(m.paths.PluginsStateFile, st); err != nil {
+			return err
+		}
+		for _, fp := range removedPaths {
+			if err := os.Remove(fp); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			_ = os.Remove(fp + ".prev")
+		}
+	}
+	return nil
 }
 
-// RemovePlugin uninstalls a remote JS plugin or Stremio addon from state and removes its cached file.
+// RemovePlugin uninstalls a direct JS plugin or Stremio addon from state and removes its cached file.
+// Plugins belonging to an active registered repository cannot be deleted individually.
 func (m *Manager) RemovePlugin(id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -551,6 +736,15 @@ func (m *Manager) RemovePlugin(id string) error {
 	target := st.Plugins[idx]
 	if target.IsLocal {
 		return fmt.Errorf("local plugin %q can only be removed from the local folder", id)
+	}
+	if target.RepoURL != "" {
+		repos, err := m.listReposLocked()
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(repos, func(r domain.RepoRecord) bool { return r.URL == target.RepoURL }) {
+			return fmt.Errorf("plugin %q belongs to repository %q; disable it or delete the repository instead", id, target.RepoURL)
+		}
 	}
 	st.Plugins = append(st.Plugins[:idx], st.Plugins[idx+1:]...)
 	if err := writeJSONAtomic(m.paths.PluginsStateFile, st); err != nil {

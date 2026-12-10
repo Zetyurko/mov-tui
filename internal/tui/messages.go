@@ -86,6 +86,7 @@ type episodeSwitchedMsg struct {
 	providerID string
 	mediaID    string
 	episode    domain.Episode
+	hardsub    bool
 }
 
 type quitConfirmExpireMsg struct {
@@ -147,6 +148,7 @@ type reposSyncedMsg struct {
 	repos    []domain.RepoRecord
 	plugins  []domain.PluginState
 	warnings []string
+	summary  string
 	err      error
 }
 
@@ -883,7 +885,10 @@ func (m *Model) cmdPlayStreams(providerID string, det domain.MediaDetails, episo
 				},
 				OnEpisodeStarted: func(epCtx context.Context, ipc *player.IPCController, curEp domain.Episode, rSrc domain.StreamSource, rSize int64, isInitial bool) {
 					if !isInitial && send != nil {
-						send(episodeSwitchedMsg{seq: playSeq, providerID: providerID, mediaID: det.ID, episode: curEp})
+						send(episodeSwitchedMsg{seq: playSeq, providerID: providerID, mediaID: det.ID, episode: curEp, hardsub: rSrc.Hardsub})
+					}
+					if rSrc.Hardsub {
+						return
 					}
 					var baseSubs []domain.SubtitleTrack
 					if isInitial {
@@ -1042,6 +1047,9 @@ func (m *Model) cmdPlayStreams(providerID string, det domain.MediaDetails, episo
 				rSize := resolvedFileSize
 				baseSubs := append([]domain.SubtitleTrack(nil), streamBaseSubs...)
 				resolvedMu.Unlock()
+				if rStream.Hardsub {
+					return
+				}
 				go runEpisodeSubtitlePipeline(ctx, ipc, send, subMgr, pluginsMgr, subCfg, det, ep, rStream, rSize, baseSubs, preloadedSubs, pinnedTrack, pinnedKey, cacheKey, resumeAt)
 			},
 			OnProgress: func(pos, dur float64) {
@@ -1077,7 +1085,7 @@ func runEpisodeSubtitlePipeline(
 	cacheKey string,
 	resumeAt float64,
 ) {
-	if !subCfg.AutoFetch || subMgr == nil || ipc == nil || ctx.Err() != nil {
+	if rStream.Hardsub || !subCfg.AutoFetch || subMgr == nil || ipc == nil || ctx.Err() != nil {
 		return
 	}
 	hint := subtitles.StreamHint{
@@ -1425,28 +1433,38 @@ func (m *Model) cmdSyncRemoteRepos() tea.Cmd {
 	repos := m.deps.Repos
 	plugins := m.deps.Plugins
 	cfg := m.deps.Config
+	isID := m.isID()
 	return func() tea.Msg {
 		if repos == nil || plugins == nil {
 			return reposSyncedMsg{}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		var netWarns []string
-		if repoList, err := repos.ListRepos(); err == nil {
-			for _, r := range repoList {
-				if _, err := repos.AddRepo(ctx, r.URL); err != nil {
-					netWarns = append(netWarns, fmt.Sprintf("repo %s: %v", r.Name, err))
-				}
-			}
+		syncRes, err := repos.SyncAll(ctx)
+		if err != nil {
+			return reposSyncedMsg{err: err}
 		}
-		netWarns = append(netWarns, repos.SyncStremioAddons(ctx)...)
 		repoList, err := repos.ListRepos()
 		if err != nil {
 			return reposSyncedMsg{err: err}
 		}
 		plgs, warnings, err := repos.SyncAndLoad(plugins, cfg)
-		warnings = append(netWarns, warnings...)
-		return reposSyncedMsg{repos: repoList, plugins: plgs, warnings: warnings, err: err}
+		warnings = append(syncRes.Warnings, warnings...)
+		var summary string
+		if syncRes.PluginsUpdated > 0 || syncRes.ExtractorsUpdated > 0 {
+			if isID {
+				summary = fmt.Sprintf("Sync selesai: %d repo, %d plugin diperbarui", syncRes.ReposSynced, syncRes.PluginsUpdated)
+			} else {
+				summary = fmt.Sprintf("Synced %d repo(s), updated %d plugin(s)", syncRes.ReposSynced, syncRes.PluginsUpdated)
+			}
+		} else {
+			if isID {
+				summary = fmt.Sprintf("Sync selesai: %d repo, %d addon (semua terbaru)", syncRes.ReposSynced, syncRes.AddonsSynced)
+			} else {
+				summary = fmt.Sprintf("Synced %d repo(s), %d addon(s) (up to date)", syncRes.ReposSynced, syncRes.AddonsSynced)
+			}
+		}
+		return reposSyncedMsg{repos: repoList, plugins: plgs, warnings: warnings, summary: summary, err: err}
 	}
 }
 
@@ -1567,6 +1585,9 @@ func preferredLangRank(lang string, preferred []string) int {
 }
 
 func prepareStreamSubtitles(ctx context.Context, subMgr *subtitles.Manager, subCfg config.SubtitleConfig, src domain.StreamSource, pinnedTrack *domain.SubtitleTrack, pinnedKey string) []domain.SubtitleTrack {
+	if src.Hardsub {
+		return nil
+	}
 	sortedOrig := make([]domain.SubtitleTrack, 0, len(src.Subtitles))
 	for _, tr := range src.Subtitles {
 		if strings.TrimSpace(tr.Source) == "" {

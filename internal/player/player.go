@@ -353,25 +353,32 @@ func BuildMpvArgs(src domain.StreamSource, ipcPath string, opts PlayOptions) []s
 			args = append(args, "--http-header-fields="+strings.Join(fields, ","))
 		}
 	}
+	if strings.EqualFold(src.Format, "hls") || strings.Contains(strings.ToLower(src.URL), ".m3u8") {
+		args = append(args, "--demuxer-lavf-o=allowed_extensions=ALL")
+	}
 	if len(opts.AudioLangs) > 0 {
 		args = append(args, "--alang="+strings.Join(opts.AudioLangs, ","))
 	}
-	if len(opts.SubLangs) > 0 {
-		args = append(args, "--slang="+strings.Join(opts.SubLangs, ","))
-	}
-	if opts.SubScale > 0 && opts.SubScale != 1.0 {
-		args = append(args, "--sub-scale="+strconv.FormatFloat(opts.SubScale, 'f', 2, 64))
-	}
-	if opts.SubDelay != 0 {
-		args = append(args, "--sub-delay="+strconv.FormatFloat(opts.SubDelay, 'f', 2, 64))
-	}
-	for _, sub := range src.Subtitles {
-		target := strings.TrimSpace(sub.LocalPath)
-		if target == "" {
-			target = strings.TrimSpace(sub.URL)
+	if src.Hardsub {
+		args = append(args, "--sid=no")
+	} else {
+		if len(opts.SubLangs) > 0 {
+			args = append(args, "--slang="+strings.Join(opts.SubLangs, ","))
 		}
-		if target != "" {
-			args = append(args, "--sub-file="+target)
+		if opts.SubScale > 0 && opts.SubScale != 1.0 {
+			args = append(args, "--sub-scale="+strconv.FormatFloat(opts.SubScale, 'f', 2, 64))
+		}
+		if opts.SubDelay != 0 {
+			args = append(args, "--sub-delay="+strconv.FormatFloat(opts.SubDelay, 'f', 2, 64))
+		}
+		for _, sub := range src.Subtitles {
+			target := strings.TrimSpace(sub.LocalPath)
+			if target == "" {
+				target = strings.TrimSpace(sub.URL)
+			}
+			if target != "" {
+				args = append(args, "--sub-file="+target)
+			}
 		}
 	}
 	args = append(args, src.URL)

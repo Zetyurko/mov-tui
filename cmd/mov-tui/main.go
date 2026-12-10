@@ -373,28 +373,22 @@ func newRepoCmd() *cobra.Command {
 
 	updateCmd := &cobra.Command{
 		Use:   "update",
-		Short: "Refresh registered repo manifests",
+		Short: "Refresh registered repo manifests and update installed plugins",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, _, store, _, rm, _, err := initRuntime()
 			if err != nil {
 				return err
 			}
 			defer store.Close()
-			repos, err := rm.ListRepos()
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			res, err := rm.SyncAll(ctx)
 			if err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			defer cancel()
-			for _, r := range repos {
-				mf, err := rm.AddRepo(ctx, r.URL)
-				if err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "failed %s: %v\n", r.URL, err)
-					continue
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Refreshed %s (%d plugins)\n", mf.Name, len(mf.Plugins))
-			}
-			for _, w := range rm.SyncStremioAddons(ctx) {
+			fmt.Fprintf(cmd.OutOrStdout(), "Synced %d repo(s), updated %d plugin(s), %d extractor(s), %d Stremio addon(s)\n",
+				res.ReposSynced, res.PluginsUpdated, res.ExtractorsUpdated, res.AddonsSynced)
+			for _, w := range res.Warnings {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w)
 			}
 			return nil

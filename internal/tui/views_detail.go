@@ -178,7 +178,9 @@ func (m *Model) renderDetailActionsRow(contentX, rowY, innerW int, hits *[]hitRe
 	btns := []btnSpec{
 		{label: m.tr("[Play]", "[Putar]"), kind: hitDetailBtnPlay},
 		{label: watchLabel, kind: hitDetailBtnWatchlist},
-		{label: "[Sub s]", kind: hitDetailBtnSubtitles},
+	}
+	if !(m.playing && m.playingHardsub) {
+		btns = append(btns, btnSpec{label: "[Sub s]", kind: hitDetailBtnSubtitles})
 	}
 	if m.nextEpisode != nil {
 		btns = append(btns, btnSpec{label: "[Next Ep n]", kind: hitDetailBtnNextEp})
@@ -220,74 +222,13 @@ func (m *Model) renderReposDetailInner(bounds rect, innerW, innerH int, hits *[]
 	rows := m.reposRows()
 
 	var lines []string
-	showPluginToggle := false
-	showRepoDelete := false
-	if len(rows) == 0 || m.repoCursor < 0 || m.repoCursor >= len(rows) {
-		lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Select a repo or plugin on the left.", "Pilih repo atau plugin di panel kiri."), innerW)))
-	} else {
-		row := rows[m.repoCursor]
-		if row.isRepo && row.repoIdx < len(m.repos) {
-			r := m.repos[row.repoIdx]
-			showRepoDelete = true
-			lines = append(lines,
-				m.theme.Title.Render(truncateLine("Repository: "+sanitizeLine(r.Name), innerW)),
-				truncateLine("URL: "+sanitizeLine(r.URL), innerW),
-			)
-			if r.Description != "" {
-				lines = append(lines, m.theme.Muted.Render(truncateLine(sanitizeLine(r.Description), innerW)))
-			}
-			lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Plugin list source (repo.json). Press [u]/Enter to sync, [d/Del] to delete.", "Sumber daftar plugin (repo.json). Tekan [u]/Enter sync, [d/Del] hapus."), innerW)))
-		} else if !row.isRepo && row.pluginIdx < len(m.pluginStates) {
-			p := m.pluginStates[row.pluginIdx]
-			st := m.tr("disabled", "nonaktif")
-			if p.Enabled {
-				st = m.tr("enabled", "aktif")
-			}
-			origin := "remote"
-			if p.IsLocal {
-				origin = "local"
-			} else {
-				showPluginToggle = true
-				showRepoDelete = true
-			}
-			kindLbl := fmt.Sprintf("API v%d", p.APIVersion)
-			pathLbl := "Path: " + sanitizeLine(p.FilePath)
-			if p.Kind == "stremio" {
-				kindLbl = "Stremio"
-				if p.SourceURL != "" {
-					pathLbl = "URL: " + sanitizeLine(p.SourceURL)
-				}
-			}
-			lines = append(lines,
-				m.theme.Title.Render(truncateLine(fmt.Sprintf("Plugin: %s v%s", sanitizeLine(p.Name), sanitizeLine(p.Version)), innerW)),
-				truncateLine(fmt.Sprintf("ID: %s | %s | %s | %s", sanitizeLine(p.ID), kindLbl, origin, st), innerW),
-				m.theme.Muted.Render(truncateLine(pathLbl, innerW)),
-			)
-			if p.IsLocal {
-				lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Local plugins auto-enable from the local folder.", "Plugin lokal selalu aktif otomatis dari folder local."), innerW)))
-			} else if p.Kind == "stremio" {
-				lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Stremio addon (catalog/stream/subtitles). [Space] toggle, [u] sync, [d] delete.", "Addon Stremio (catalog/stream/subtitles). [Space] toggle, [u] sync, [d] hapus."), innerW)))
-			} else {
-				lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Catalog & stream provider. [Space] toggle, [d] delete.", "Provider katalog & stream. [Space] aktif/nonaktif, [d] hapus."), innerW)))
-			}
-		}
+	type btnSpec struct {
+		label string
+		kind  hitKind
 	}
-
-	if len(lines) < innerH {
-		type btnSpec struct {
-			label string
-			kind  hitKind
-		}
-		btns := []btnSpec{
-			{label: m.tr("[+] Add Repo", "[+] Tambah Repo"), kind: hitDetailBtnRepoAdd},
-			{label: "[u] Sync", kind: hitDetailBtnRepoSync},
-			{label: "[L] Log", kind: hitDetailBtnRepoLogs},
-		}
-		if showPluginToggle {
-			btns = append(btns, btnSpec{label: "[Space] Toggle", kind: hitDetailBtnRepoToggle})
-		}
-		if showRepoDelete {
-			btns = append(btns, btnSpec{label: m.tr("[d] Delete", "[d] Hapus"), kind: hitDetailBtnRepoDelete})
+	appendBtns := func(btns []btnSpec) {
+		if len(lines) >= innerH {
+			return
 		}
 		rowY := contentY + len(lines)
 		curX := contentX
@@ -304,6 +245,163 @@ func (m *Model) renderReposDetailInner(bounds rect, innerW, innerH int, hits *[]
 			curX += w + 1
 		}
 		lines = append(lines, truncatePad(strings.Join(parts, " "), innerW))
+	}
+
+	if len(rows) == 0 || m.repoCursor < 0 || m.repoCursor >= len(rows) {
+		lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Select a repo or direct plugin on the left.", "Pilih repo atau plugin langsung di panel kiri."), innerW)))
+		appendBtns([]btnSpec{
+			{label: m.tr("[+] Add", "[+] Tambah"), kind: hitDetailBtnRepoAdd},
+			{label: "[u] Sync", kind: hitDetailBtnRepoSync},
+			{label: "[L] Log", kind: hitDetailBtnRepoLogs},
+		})
+		return lines
+	}
+
+	row := rows[m.repoCursor]
+	if row.isRepo && row.repoIdx < len(m.repos) {
+		r := m.repos[row.repoIdx]
+		lines = append(lines,
+			m.theme.Title.Render(truncateLine("Repository: "+sanitizeLine(r.Name), innerW)),
+			m.theme.Muted.Render(truncateLine("URL: "+sanitizeLine(r.URL), innerW)),
+		)
+		if r.Description != "" && innerH >= 8 {
+			lines = append(lines, m.theme.Muted.Render(truncateLine(sanitizeLine(r.Description), innerW)))
+		}
+		appendBtns([]btnSpec{
+			{label: m.tr("[+] Add", "[+] Tambah"), kind: hitDetailBtnRepoAdd},
+			{label: "[u] Sync", kind: hitDetailBtnRepoSync},
+			{label: "[L] Log", kind: hitDetailBtnRepoLogs},
+			{label: m.tr("[d] Delete Repo", "[d] Hapus Repo"), kind: hitDetailBtnRepoDelete},
+		})
+
+		items := m.repoDetailPlugins(r)
+		if len(lines) < innerH {
+			installedCnt, enabledCnt := 0, 0
+			for _, it := range items {
+				if it.installed {
+					installedCnt++
+					if it.state.Enabled {
+						enabledCnt++
+					}
+				}
+			}
+			hdr := fmt.Sprintf(
+				m.tr("Plugins (%d/%d installed, %d enabled):", "Plugin (%d/%d terpasang, %d aktif):"),
+				installedCnt, len(items), enabledCnt,
+			)
+			lines = append(lines, m.theme.Title.Render(truncateLine(hdr, innerW)))
+		}
+		if len(items) == 0 {
+			if len(lines) < innerH {
+				lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("No plugins cached yet. Press [u] Sync to fetch repository catalog.", "Belum ada daftar plugin tersimpan. Tekan [u] Sync untuk memuat katalog repo."), innerW)))
+			}
+			return lines
+		}
+		listH := max(1, innerH-len(lines))
+		cursor := clampInt(m.repoDetailCursor, 0, len(items)-1)
+		effOffset := effectiveOffset(m.repoDetailVP.offset, cursor, len(items), listH, 0)
+		focused := m.focus == focusDetail
+		for i := 0; i < listH; i++ {
+			idx := effOffset + i
+			if idx >= len(items) {
+				break
+			}
+			it := items[idx]
+			rowY := contentY + len(lines)
+			marker := "[+]"
+			statusTxt := m.tr("install", "pasang")
+			if it.installed {
+				if it.updateAvail {
+					marker = "[↑]"
+					statusTxt = m.tr("update", "update")
+				} else if it.state.Enabled {
+					marker = "[✓]"
+					statusTxt = m.tr("enabled", "aktif")
+				} else {
+					marker = "[ ]"
+					statusTxt = m.tr("disabled", "nonaktif")
+				}
+			}
+			metaParts := make([]string, 0, 2)
+			if strings.TrimSpace(it.entry.Lang) != "" {
+				metaParts = append(metaParts, sanitizeLine(it.entry.Lang))
+			}
+			if len(it.entry.Categories) > 0 {
+				metaParts = append(metaParts, sanitizeLine(strings.Join(it.entry.Categories, "/")))
+			}
+			meta := ""
+			if len(metaParts) > 0 {
+				meta = " [" + strings.Join(metaParts, ",") + "]"
+			}
+			selPrefix := "  "
+			if idx == cursor && focused {
+				selPrefix = "> "
+			}
+			lineTxt := fmt.Sprintf("%s%s %s v%s%s - %s",
+				selPrefix, marker, sanitizeLine(it.entry.Name), sanitizeLine(it.entry.Version), meta, statusTxt)
+			rendered := truncatePad(lineTxt, innerW)
+			if idx == cursor {
+				rendered = selectedRowStyle(focused, m.theme).Render(rendered)
+			}
+			lines = append(lines, rendered)
+			*hits = append(*hits, hitRegion{
+				bounds: rect{x: contentX, y: rowY, w: innerW, h: 1},
+				kind:   hitDetailRepoPlugin,
+				index:  idx,
+			})
+		}
+		return lines
+	}
+
+	if !row.isRepo && row.pluginIdx < len(m.pluginStates) {
+		p := m.pluginStates[row.pluginIdx]
+		st := m.tr("disabled", "nonaktif")
+		if p.Enabled {
+			st = m.tr("enabled", "aktif")
+		}
+		origin := "remote"
+		showPluginToggle := false
+		showRepoDelete := false
+		if p.IsLocal {
+			origin = "local"
+		} else {
+			showPluginToggle = true
+			showRepoDelete = true
+		}
+		kindLbl := fmt.Sprintf("API v%d", p.APIVersion)
+		pathLbl := "Path: " + sanitizeLine(p.FilePath)
+		if p.Kind == "stremio" {
+			kindLbl = "Stremio"
+			if p.SourceURL != "" {
+				pathLbl = "URL: " + sanitizeLine(p.SourceURL)
+			}
+		} else if p.SourceURL != "" {
+			pathLbl = "URL: " + sanitizeLine(p.SourceURL)
+		}
+		lines = append(lines,
+			m.theme.Title.Render(truncateLine(fmt.Sprintf("Plugin: %s v%s", sanitizeLine(p.Name), sanitizeLine(p.Version)), innerW)),
+			truncateLine(fmt.Sprintf("ID: %s | %s | %s | %s", sanitizeLine(p.ID), kindLbl, origin, st), innerW),
+			m.theme.Muted.Render(truncateLine(pathLbl, innerW)),
+		)
+		if p.IsLocal {
+			lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Local plugins auto-enable from the local folder.", "Plugin lokal selalu aktif otomatis dari folder local."), innerW)))
+		} else if p.Kind == "stremio" {
+			lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Stremio addon (catalog/stream/subtitles). [Space] toggle, [u] sync, [d] delete.", "Addon Stremio (catalog/stream/subtitles). [Space] toggle, [u] sync, [d] hapus."), innerW)))
+		} else {
+			lines = append(lines, m.theme.Muted.Render(truncateLine(m.tr("Standalone JS provider. [Space] toggle, [u] sync, [d] delete.", "Provider JS langsung. [Space] aktif/nonaktif, [u] sync, [d] hapus."), innerW)))
+		}
+		btns := []btnSpec{
+			{label: m.tr("[+] Add", "[+] Tambah"), kind: hitDetailBtnRepoAdd},
+			{label: "[u] Sync", kind: hitDetailBtnRepoSync},
+			{label: "[L] Log", kind: hitDetailBtnRepoLogs},
+		}
+		if showPluginToggle {
+			btns = append(btns, btnSpec{label: "[Space] Toggle", kind: hitDetailBtnRepoToggle})
+		}
+		if showRepoDelete {
+			btns = append(btns, btnSpec{label: m.tr("[d] Delete", "[d] Hapus"), kind: hitDetailBtnRepoDelete})
+		}
+		appendBtns(btns)
 	}
 	return lines
 }

@@ -52,6 +52,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case reposSyncedMsg:
+		m.loading = false
 		if msg.err != nil {
 			return m, m.setStatus(m.tr("Repo sync failed: ", "Gagal sinkron repo: ") + msg.err.Error())
 		}
@@ -98,8 +99,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.homeCursor = 0
 		}
 		var statusCmd tea.Cmd
-		if len(msg.warnings) > 0 {
+		if msg.summary != "" && len(msg.warnings) > 0 {
+			statusCmd = m.setStatus(msg.summary + " | " + strings.Join(msg.warnings, " | "))
+		} else if len(msg.warnings) > 0 {
 			statusCmd = m.setStatus(strings.Join(msg.warnings, " | "))
+		} else if msg.summary != "" {
+			statusCmd = m.setStatus(msg.summary)
 		}
 		if len(m.providers) > 0 && len(m.homeItems) == 0 && m.providers[m.providerCursor].Manifest().Capabilities.Home {
 			m.homeSeq++
@@ -571,6 +576,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case streamAttemptMsg:
+		m.playingHardsub = msg.src.Hardsub
+		if m.playingHardsub && m.modal == modalSubtitles {
+			m.modal = modalNone
+		}
 		srv := sanitizeLine(msg.src.Server)
 		if srv == "" {
 			srv = "Server"
@@ -589,6 +598,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.playingEp = msg.episode
+		m.playingHardsub = msg.hardsub
+		if m.playingHardsub && m.modal == modalSubtitles {
+			m.modal = modalNone
+		}
 		if msg.providerID == m.detProvider && msg.mediaID == m.details.ID {
 			m.nextEpisode = findNextEpisode(m.episodes, msg.episode)
 		}
@@ -600,6 +613,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.playCancel = nil
 		m.playing = false
+		m.playingHardsub = false
 		m.activeIPC = nil
 		m.loading = false
 		if m.modal == modalPlayLoading {
@@ -857,6 +871,7 @@ func (m *Model) forceStopLoading() tea.Cmd {
 	m.playSeq++
 	m.loading = false
 	m.playing = false
+	m.playingHardsub = false
 	m.activeIPC = nil
 	m.streamAggregating = false
 	m.streamLoading = false
@@ -882,6 +897,7 @@ func (m *Model) cancelPlayLoading() tea.Cmd {
 	}
 	m.playSeq++
 	m.playing = false
+	m.playingHardsub = false
 	m.loading = false
 	m.activeIPC = nil
 	m.playLoad = playLoadState{}
@@ -925,6 +941,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.modal = modalHelp
 		return m, nil
 	case key.Matches(msg, m.keys.Subtitles), msg.String() == "s" && m.activeTab != TabRepos && m.activeTab != TabSettings:
+		if m.subtitlesHidden() {
+			return m, nil
+		}
 		return m, m.openSubtitlesModal(modalNone, false)
 	case key.Matches(msg, m.keys.Logs):
 		m.logs = collectLogs(m.deps.Plugins)
@@ -1446,11 +1465,15 @@ func (m *Model) handleReposKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Up):
 		if m.repoCursor > 0 {
 			m.repoCursor--
+			m.repoDetailCursor = 0
+			m.repoDetailVP.offset = 0
 			m.syncViewports()
 		}
 	case key.Matches(msg, m.keys.Down):
 		if m.repoCursor < len(rows)-1 {
 			m.repoCursor++
+			m.repoDetailCursor = 0
+			m.repoDetailVP.offset = 0
 			m.syncViewports()
 		}
 	case key.Matches(msg, m.keys.Toggle):
@@ -1492,11 +1515,12 @@ func (m *Model) triggerRepoRowAction(fromToggle bool) tea.Cmd {
 	}
 	r := rows[m.repoCursor]
 	if r.isRepo {
+		m.focus = focusDetail
+		m.syncViewports()
 		if fromToggle {
-			return m.setStatus(m.tr("Repository row: press [u]/Enter to Sync, [Space] on a plugin to toggle", "Ini baris Repository; tekan [u]/Enter untuk Sync, [Space] untuk toggle Plugin"))
+			return m.setStatus(m.tr("Select a plugin on the right to install or toggle", "Pilih plugin di panel kanan untuk pasang atau toggle"))
 		}
-		m.loading = true
-		return tea.Batch(m.setStatus(m.tr("Syncing repos & addons...", "Menyinkronkan repo & addon...")), m.cmdSyncRemoteRepos())
+		return nil
 	}
 	st := m.pluginStates[r.pluginIdx]
 	if st.IsLocal {
@@ -1504,6 +1528,31 @@ func (m *Model) triggerRepoRowAction(fromToggle bool) tea.Cmd {
 	}
 	m.loading = true
 	return m.cmdSetPluginEnabled(st.ID, !st.Enabled)
+}
+
+func (m *Model) triggerRepoDetailPluginAction(fromToggle bool) tea.Cmd {
+	r := m.selectedRepoRecord()
+	if r == nil {
+		return m.triggerRepoRowAction(fromToggle)
+	}
+	items := m.repoDetailPlugins(*r)
+	if len(items) == 0 || m.repoDetailCursor < 0 || m.repoDetailCursor >= len(items) {
+		return nil
+	}
+	it := items[m.repoDetailCursor]
+	if !it.installed || (!fromToggle && it.updateAvail) {
+		m.loading = true
+		verb := m.tr("Installing ", "Memasang ")
+		if it.updateAvail {
+			verb = m.tr("Updating ", "Memperbarui ")
+		}
+		return tea.Batch(m.setStatus(verb+sanitizeLine(it.entry.Name)+"..."), m.cmdInstallPlugin(r.URL, it.entry))
+	}
+	if it.state.IsLocal {
+		return m.setStatus(m.tr("Local plugin is auto-enabled from the local folder", "Plugin lokal diaktifkan otomatis dari folder local"))
+	}
+	m.loading = true
+	return m.cmdSetPluginEnabled(it.state.ID, !it.state.Enabled)
 }
 
 func (m *Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -1515,7 +1564,21 @@ func (m *Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.activeTab == TabRepos {
+		repoSel := m.selectedRepoRecord()
 		switch {
+		case key.Matches(msg, m.keys.Up):
+			if repoSel != nil && m.repoDetailCursor > 0 {
+				m.repoDetailCursor--
+				m.syncViewports()
+			}
+		case key.Matches(msg, m.keys.Down):
+			if repoSel != nil {
+				items := m.repoDetailPlugins(*repoSel)
+				if m.repoDetailCursor < len(items)-1 {
+					m.repoDetailCursor++
+					m.syncViewports()
+				}
+			}
 		case key.Matches(msg, m.keys.AddRepo):
 			m.repoInput.SetValue("")
 			m.repoInput.Focus()
@@ -1525,10 +1588,19 @@ func (m *Model) handleDetailKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.loading = true
 			return m, tea.Batch(m.setStatus(m.tr("Syncing repos & addons...", "Menyinkronkan repo & addon...")), m.cmdSyncRemoteRepos())
 		case key.Matches(msg, m.keys.Toggle):
+			if repoSel != nil {
+				return m, m.triggerRepoDetailPluginAction(true)
+			}
 			return m, m.triggerRepoRowAction(true)
 		case key.Matches(msg, m.keys.Delete):
+			if repoSel != nil {
+				return m, m.setStatus(m.tr("Repository plugins can only be enabled/disabled; delete the repository on the left to remove them", "Plugin dalam repo hanya bisa aktif/nonaktif; hapus repo di panel kiri untuk menghapusnya"))
+			}
 			return m, m.triggerDeleteRepoRow()
 		case key.Matches(msg, m.keys.Select):
+			if repoSel != nil {
+				return m, m.triggerRepoDetailPluginAction(false)
+			}
 			return m, m.triggerRepoRowAction(false)
 		}
 		return m, nil
@@ -1725,6 +1797,9 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				return m, m.triggerDeleteLibraryItem()
 			}
 		case hitDetailBtnSubtitles:
+			if m.subtitlesHidden() {
+				return m, nil
+			}
 			m.focus = focusDetail
 			return m, m.openSubtitlesModal(modalNone, false)
 		case hitDetailBtnRepoAdd:
@@ -1744,6 +1819,14 @@ func (m *Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, m.triggerRepoRowAction(true)
 		case hitDetailBtnRepoDelete:
 			return m, m.triggerDeleteRepoRow()
+		case hitDetailRepoPlugin:
+			if m.focus == focusDetail && m.repoDetailCursor == h.index {
+				return m, m.triggerRepoDetailPluginAction(false)
+			}
+			m.focus = focusDetail
+			m.repoDetailCursor = h.index
+			m.syncViewports()
+			return m, nil
 		case hitSettingItem:
 			m.focus = focusDetail
 			m.settingsItemCursor = h.index
@@ -1800,7 +1883,7 @@ func (m *Model) handleMouseWheel(frame layoutFrame, x, y, delta int) tea.Cmd {
 		case TabLibrary:
 			m.libVP.ScrollBy(delta, m.currentLibCount(), listH)
 		case TabRepos:
-			total := len(m.repos) + len(m.pluginStates) + 2
+			total := len(m.reposRows()) + 2
 			m.reposVP.ScrollBy(delta, total, max(1, frame.masterRect.h-2))
 		case TabSettings:
 			m.settingsCatVP.ScrollBy(delta, len(m.settingsCategories()), max(1, frame.masterRect.h-2))
@@ -1811,6 +1894,13 @@ func (m *Model) handleMouseWheel(frame layoutFrame, x, y, delta int) tea.Cmd {
 	if frame.detailRect.contains(x, y) && m.activeTab == TabSettings {
 		items := m.settingsItemsForCat(settingsCategoryID(m.settingsCatCursor))
 		m.settingsItemVP.ScrollBy(delta, len(items), max(1, frame.detailRect.h-3))
+		return nil
+	}
+	if frame.detailRect.contains(x, y) && m.activeTab == TabRepos {
+		if r := m.selectedRepoRecord(); r != nil {
+			items := m.repoDetailPlugins(*r)
+			m.repoDetailVP.ScrollBy(delta, len(items), max(1, frame.detailRect.h-7))
+		}
 		return nil
 	}
 	if frame.detailRect.contains(x, y) && m.activeTab != TabRepos {
@@ -2073,6 +2163,10 @@ func (m *Model) setMasterCursor(idx int) {
 		}
 	case TabRepos:
 		if rows := m.reposRows(); idx >= 0 && idx < len(rows) {
+			if m.repoCursor != idx {
+				m.repoDetailCursor = 0
+				m.repoDetailVP.offset = 0
+			}
 			m.repoCursor = idx
 		}
 	case TabSettings:
@@ -2107,6 +2201,10 @@ func (m *Model) syncViewports() {
 	}
 	m.libVP.EnsureVisible(m.libCursor, m.currentLibCount(), listH)
 	m.reposVP.EnsureVisible(m.repoCursor, len(m.reposRows()), max(1, masterH-2))
+	if r := m.selectedRepoRecord(); r != nil {
+		items := m.repoDetailPlugins(*r)
+		m.repoDetailVP.EnsureVisible(m.repoDetailCursor, len(items), max(1, detailH-7))
+	}
 	m.settingsCatVP.EnsureVisible(m.settingsCatCursor, len(m.settingsCategories()), max(1, masterH-2))
 	m.settingsItemVP.EnsureVisible(m.settingsItemCursor, len(m.settingsItemsForCat(settingsCategoryID(m.settingsCatCursor))), max(1, detailH-3))
 	m.epVP.EnsureVisible(m.epCursor, len(m.episodes), max(1, detailH-7))
@@ -2121,6 +2219,7 @@ func (m *Model) clampRepoCursor() {
 	total := len(m.reposRows())
 	if total == 0 {
 		m.repoCursor = 0
+		m.repoDetailCursor = 0
 		return
 	}
 	if m.repoCursor >= total {
@@ -2128,6 +2227,16 @@ func (m *Model) clampRepoCursor() {
 	}
 	if m.repoCursor < 0 {
 		m.repoCursor = 0
+	}
+	if r := m.selectedRepoRecord(); r != nil {
+		items := m.repoDetailPlugins(*r)
+		if len(items) == 0 {
+			m.repoDetailCursor = 0
+		} else {
+			m.repoDetailCursor = clampInt(m.repoDetailCursor, 0, len(items)-1)
+		}
+	} else {
+		m.repoDetailCursor = 0
 	}
 }
 
@@ -2255,7 +2364,18 @@ func (m *Model) copyFocusedText() tea.Cmd {
 			if m.activeTab == TabRepos && m.repoCursor >= 0 && m.repoCursor < len(rows) {
 				r := rows[m.repoCursor]
 				if r.isRepo && r.repoIdx < len(m.repos) {
-					txt = sanitizeLine(m.repos[r.repoIdx].URL)
+					if m.focus == focusDetail {
+						items := m.repoDetailPlugins(m.repos[r.repoIdx])
+						if m.repoDetailCursor >= 0 && m.repoDetailCursor < len(items) {
+							txt = sanitizeLine(items[m.repoDetailCursor].entry.URL)
+							if txt == "" {
+								txt = sanitizeLine(items[m.repoDetailCursor].entry.Name)
+							}
+						}
+					}
+					if txt == "" {
+						txt = sanitizeLine(m.repos[r.repoIdx].URL)
+					}
 				} else if !r.isRepo && r.pluginIdx < len(m.pluginStates) {
 					txt = sanitizeLine(m.pluginStates[r.pluginIdx].Name)
 				}
@@ -2283,6 +2403,9 @@ func summaryToDetails(s domain.MediaSummary) domain.MediaDetails {
 }
 
 func (m *Model) openSubtitlesModal(returnModal modalKind, forceRefresh bool) tea.Cmd {
+	if m.subtitlesHidden() {
+		return nil
+	}
 	var (
 		provID string
 		det    domain.MediaDetails

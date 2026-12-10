@@ -131,6 +131,8 @@ func (r *ExtractorRegistry) resolveEmbed(ctx context.Context, src domain.StreamS
 			QualityLabel: src.QualityLabel,
 			Server:       src.Server,
 			Format:       format,
+			Audio:        src.Audio,
+			Hardsub:      src.Hardsub,
 			Headers:      src.Headers,
 			Subtitles:    src.Subtitles,
 		})
@@ -181,8 +183,13 @@ func (r *ExtractorRegistry) maybeExpandHLS(ctx context.Context, src domain.Strea
 		return []domain.StreamSource{normalizeQuality(src)}
 	}
 
-	subs := append([]domain.SubtitleTrack{}, src.Subtitles...)
-	subs = append(subs, parsed.Subtitles...)
+	var subs []domain.SubtitleTrack
+	if !src.Hardsub {
+		subs = append([]domain.SubtitleTrack{}, src.Subtitles...)
+		subs = append(subs, parsed.Subtitles...)
+	} else {
+		src.Subtitles = nil
+	}
 
 	if parsed.HasSeparateAudio {
 		bestQ := 0
@@ -214,6 +221,7 @@ func (r *ExtractorRegistry) maybeExpandHLS(ctx context.Context, src domain.Strea
 			Server:       srv,
 			Format:       "hls",
 			Audio:        src.Audio,
+			Hardsub:      src.Hardsub,
 			Headers:      src.Headers,
 			Subtitles:    subs,
 		})

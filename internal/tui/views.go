@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/Zetyurko/mov-tui/internal/domain"
 )
 
 type searchVisualRow struct {
@@ -22,15 +24,93 @@ type repoMasterRow struct {
 	pluginIdx int
 }
 
+type repoDetailItem struct {
+	entry       domain.RepoPluginEntry
+	installed   bool
+	state       domain.PluginState
+	updateAvail bool
+}
+
+func (m *Model) isRepoOwnedPlugin(p domain.PluginState) bool {
+	if p.IsLocal || strings.TrimSpace(p.RepoURL) == "" {
+		return false
+	}
+	return slices.ContainsFunc(m.repos, func(r domain.RepoRecord) bool {
+		return r.URL == p.RepoURL
+	})
+}
+
 func (m *Model) reposRows() []repoMasterRow {
 	rows := make([]repoMasterRow, 0, len(m.repos)+len(m.pluginStates))
 	for i := range m.repos {
 		rows = append(rows, repoMasterRow{isRepo: true, repoIdx: i})
 	}
-	for i := range m.pluginStates {
+	for i, p := range m.pluginStates {
+		if m.isRepoOwnedPlugin(p) {
+			continue
+		}
 		rows = append(rows, repoMasterRow{isRepo: false, pluginIdx: i})
 	}
 	return rows
+}
+
+func (m *Model) selectedRepoRecord() *domain.RepoRecord {
+	rows := m.reposRows()
+	if m.repoCursor < 0 || m.repoCursor >= len(rows) {
+		return nil
+	}
+	row := rows[m.repoCursor]
+	if !row.isRepo || row.repoIdx < 0 || row.repoIdx >= len(m.repos) {
+		return nil
+	}
+	return &m.repos[row.repoIdx]
+}
+
+func (m *Model) repoDetailPlugins(r domain.RepoRecord) []repoDetailItem {
+	byID := make(map[string]domain.PluginState, len(m.pluginStates))
+	for _, p := range m.pluginStates {
+		byID[p.ID] = p
+	}
+	seen := make(map[string]bool, len(r.Plugins))
+	items := make([]repoDetailItem, 0, len(r.Plugins))
+	for _, entry := range r.Plugins {
+		seen[entry.ID] = true
+		st, ok := byID[entry.ID]
+		upd := false
+		if ok && !st.IsLocal {
+			if entry.SHA256 != "" && st.SHA256 != "" && !strings.EqualFold(entry.SHA256, st.SHA256) {
+				upd = true
+			} else if entry.Version != "" && st.Version != "" && entry.Version != st.Version {
+				upd = true
+			}
+		}
+		items = append(items, repoDetailItem{
+			entry:       entry,
+			installed:   ok,
+			state:       st,
+			updateAvail: upd,
+		})
+	}
+	for _, p := range m.pluginStates {
+		if p.IsLocal || p.RepoURL != r.URL || seen[p.ID] {
+			continue
+		}
+		items = append(items, repoDetailItem{
+			entry: domain.RepoPluginEntry{
+				APIVersion: p.APIVersion,
+				Kind:       p.Kind,
+				ID:         p.ID,
+				Name:       p.Name,
+				Version:    p.Version,
+				Categories: p.Categories,
+				URL:        p.SourceURL,
+				SHA256:     p.SHA256,
+			},
+			installed: true,
+			state:     p,
+		})
+	}
+	return items
 }
 
 func (m *Model) buildSearchVisualRows(innerW int) ([]searchVisualRow, int, int) {
@@ -397,14 +477,30 @@ func (m *Model) renderReposInner(bounds rect, innerW, innerH int, focused bool, 
 		if uIdx == m.repoCursor {
 			selVis = len(vRows)
 		}
+		items := m.repoDetailPlugins(r)
+		installedCnt := 0
+		for _, it := range items {
+			if it.installed {
+				installedCnt++
+			}
+		}
+		summary := fmt.Sprintf("%d %s", installedCnt, m.tr("installed", "terpasang"))
+		if len(r.Plugins) > 0 {
+			summary = fmt.Sprintf("%d/%d", installedCnt, len(r.Plugins))
+		}
 		vRows = append(vRows, repoVisRow{
 			rowIdx: uIdx,
-			text:   fmt.Sprintf("%s (%s)", sanitizeLine(r.Name), sanitizeLine(r.URL)),
+			text:   fmt.Sprintf("%s (%s)", sanitizeLine(r.Name), summary),
 		})
 		uIdx++
 	}
-	vRows = append(vRows, repoVisRow{isHeader: true, text: fmt.Sprintf("Plugins (%d):", len(m.pluginStates))})
-	for _, p := range m.pluginStates {
+	directCount := len(unified) - len(m.repos)
+	vRows = append(vRows, repoVisRow{isHeader: true, text: fmt.Sprintf(m.tr("Direct Plugins (%d):", "Plugin Langsung (%d):"), directCount)})
+	for _, row := range unified {
+		if row.isRepo {
+			continue
+		}
+		p := m.pluginStates[row.pluginIdx]
 		if uIdx == m.repoCursor {
 			selVis = len(vRows)
 		}

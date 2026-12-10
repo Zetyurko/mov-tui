@@ -58,6 +58,7 @@ const (
 	hitDetailBtnRepoLogs
 	hitDetailBtnRepoToggle
 	hitDetailBtnRepoDelete
+	hitDetailRepoPlugin
 	hitDetailEpisode
 	hitSettingItem
 	hitModalRow
@@ -488,10 +489,23 @@ func (m *Model) contextualHints(mouseState string) string {
 		stopPrefix = m.tr("[x/Esc] FORCE STOP  |  ", "[x/Esc] STOP PAKSA  |  ")
 	}
 	if m.modal == modalStreams {
+		hideSub := m.focusedStreamIsHardsub()
 		if m.streamServerExpanded {
+			if hideSub {
+				return stopPrefix + m.tr(
+					"Server: [Enter] play  [<-/h] tiers  [a] dub/audio  [Tab/1-3] direct/torrent  [c] copy  [q/Esc] close",
+					"Server: [Enter] putar  [<-/h] kualitas  [a] dub/audio  [Tab/1-3] direct/torrent  [c] salin  [q/Esc] tutup",
+				)
+			}
 			return stopPrefix + m.tr(
 				"Server: [Enter] play  [<-/h] tiers  [a] dub/audio  [Tab/1-3] direct/torrent  [S] sub  [c] copy  [q/Esc] close",
 				"Server: [Enter] putar  [<-/h] kualitas  [a] dub/audio  [Tab/1-3] direct/torrent  [S] sub  [c] salin  [q/Esc] tutup",
+			)
+		}
+		if hideSub {
+			return stopPrefix + m.tr(
+				"Quality: [Enter] play  [->/s] servers  [a] dub/audio  [Tab/1-3] direct/torrent  [q/Esc] close",
+				"Kualitas: [Enter] putar  [->/s] pilih server  [a] dub/audio  [Tab/1-3] direct/torrent  [q/Esc] tutup",
 			)
 		}
 		return stopPrefix + m.tr(
@@ -525,9 +539,15 @@ func (m *Model) contextualHints(mouseState string) string {
 				"Detail Library: [Enter] putar  [w] watchlist  [s] sub  [d/Del] hapus  [c] salin  [q/Esc/<-] kiri",
 			)
 		case TabRepos:
+			if m.selectedRepoRecord() != nil {
+				return stopPrefix + m.tr(
+					"Repo Plugins: [Enter/Space] install/toggle  [u] sync  [<-/Esc] back  [L] logs",
+					"Plugin Repo: [Enter/Space] pasang/toggle  [u] sync  [<-/Esc] kembali  [L] log",
+				)
+			}
 			return stopPrefix + m.tr(
-				"Repos Detail: [a] add repo/addon/.js  [u] sync  [Space] toggle  [d/Del] delete  [L] logs  [q/Esc/<-] left",
-				"Detail Repos: [a] tambah repo/addon/.js  [u] sync  [Space] toggle  [d/Del] hapus  [L] log  [q/Esc/<-] kiri",
+				"Plugin Detail: [Space] toggle  [u] sync  [d/Del] delete  [L] logs  [q/Esc/<-] left",
+				"Detail Plugin: [Space] toggle  [u] sync  [d/Del] hapus  [L] log  [q/Esc/<-] kiri",
 			)
 		case TabSettings:
 			return stopPrefix + m.tr(
@@ -563,8 +583,8 @@ func (m *Model) contextualHints(mouseState string) string {
 		)
 	case TabRepos:
 		return stopPrefix + m.tr(
-			"Repos: [a] add repo/addon/.js  [u] sync all  [Space] toggle  [d/Del] delete  [L] logs  [c] copy",
-			"Repos: [a] tambah repo/addon/.js  [u] sync semua  [Space] toggle  [d/Del] hapus  [L] log  [c] salin",
+			"Repos: [a] add repo/addon/.js  [u] sync  [Enter/->] open  [d/Del] delete  [L] logs  [c] copy",
+			"Repos: [a] tambah repo/addon/.js  [u] sync  [Enter/->] buka  [d/Del] hapus  [L] log  [c] salin",
 		)
 	case TabSettings:
 		return stopPrefix + m.tr(
@@ -642,6 +662,14 @@ func (m *Model) cursorCounter() string {
 			return fmt.Sprintf("%d/%d", min(m.libCursor+1, cnt), cnt)
 		}
 	case TabRepos:
+		if m.focus == focusDetail {
+			if r := m.selectedRepoRecord(); r != nil {
+				items := m.repoDetailPlugins(*r)
+				if len(items) > 0 {
+					return fmt.Sprintf("%d/%d", min(m.repoDetailCursor+1, len(items)), len(items))
+				}
+			}
+		}
 		rows := m.reposRows()
 		if len(rows) > 0 {
 			return fmt.Sprintf("%d/%d", min(m.repoCursor+1, len(rows)), len(rows))
@@ -797,8 +825,17 @@ func (m *Model) renderModalOverlay(screenW, screenH int) (string, []hitRegion) {
 					if torrent.IsTorrentSource(s) {
 						kindTag = "[Torrent]"
 					}
+					if s.Hardsub {
+						kindTag += " [Hardsub]"
+					}
 					_, audioBadge := classifyStreamAudio(s)
-					if audioBadge != "" {
+					if s.Hardsub {
+						if audioBadge != "" {
+							raw = fmt.Sprintf("%s%s %s %s [%s] (%s)", prefix, kindTag, audioBadge, srv, sanitizeLine(s.QualityLabel), sanitizeLine(s.Format))
+						} else {
+							raw = fmt.Sprintf("%s%s %s [%s] (%s)", prefix, kindTag, srv, sanitizeLine(s.QualityLabel), sanitizeLine(s.Format))
+						}
+					} else if audioBadge != "" {
 						raw = fmt.Sprintf("%s%s %s %s [%s] (%s, %d sub)", prefix, kindTag, audioBadge, srv, sanitizeLine(s.QualityLabel), sanitizeLine(s.Format), len(s.Subtitles))
 					} else {
 						raw = fmt.Sprintf("%s%s %s [%s] (%s, %d sub)", prefix, kindTag, srv, sanitizeLine(s.QualityLabel), sanitizeLine(s.Format), len(s.Subtitles))
@@ -828,9 +865,18 @@ func (m *Model) renderModalOverlay(screenW, screenH int) (string, []hitRegion) {
 			}
 		}
 		if len(lines) < innerH {
-			hint := m.tr("Tab/1-3: All/Direct/Torrent | a: Dub/Audio | Enter: play | ->/s: servers | S: sub", "Tab/1-3: Semua/Direct/Torrent | a: Dub/Audio | Enter: putar | ->/s: server | S: sub")
-			if m.streamServerExpanded {
-				hint = m.tr("Tab/1-3: All/Direct/Torrent | a: Dub/Audio | Enter: play | <-/h: tiers | S: sub", "Tab/1-3: Semua/Direct/Torrent | a: Dub/Audio | Enter: putar | <-/h: kualitas | S: sub")
+			hideSub := m.focusedStreamIsHardsub()
+			var hint string
+			if hideSub {
+				hint = m.tr("Tab/1-3: All/Direct/Torrent | a: Dub/Audio | Enter: play | ->/s: servers", "Tab/1-3: Semua/Direct/Torrent | a: Dub/Audio | Enter: putar | ->/s: server")
+				if m.streamServerExpanded {
+					hint = m.tr("Tab/1-3: All/Direct/Torrent | a: Dub/Audio | Enter: play | <-/h: tiers", "Tab/1-3: Semua/Direct/Torrent | a: Dub/Audio | Enter: putar | <-/h: kualitas")
+				}
+			} else {
+				hint = m.tr("Tab/1-3: All/Direct/Torrent | a: Dub/Audio | Enter: play | ->/s: servers | S: sub", "Tab/1-3: Semua/Direct/Torrent | a: Dub/Audio | Enter: putar | ->/s: server | S: sub")
+				if m.streamServerExpanded {
+					hint = m.tr("Tab/1-3: All/Direct/Torrent | a: Dub/Audio | Enter: play | <-/h: tiers | S: sub", "Tab/1-3: Semua/Direct/Torrent | a: Dub/Audio | Enter: putar | <-/h: kualitas | S: sub")
+				}
 			}
 			lines = append(lines, m.theme.Muted.Render(truncateLine(hint, innerW)))
 		}

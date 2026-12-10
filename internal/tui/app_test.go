@@ -1041,7 +1041,7 @@ func TestSettingsTabAllCategoriesPersistenceLanguageThemeAndDiagnostics(t *testi
 		t.Fatalf("expected English Settings categories, got:\n%s", view)
 	}
 
-	// Switch Language System to Bahasa Indonesia (category 5, item 0) and Sub Language to English (item 1).
+	// Switch Language System to Bahasa Indonesia (category 5, item 0) and Subtitle language to Indonesian (item 1).
 	m.settingsCatCursor = int(catLanguage)
 	m.focus = focusDetail
 	m.settingsItemCursor = 0
@@ -1050,26 +1050,39 @@ func TestSettingsTabAllCategoriesPersistenceLanguageThemeAndDiagnostics(t *testi
 		t.Fatalf("expected UI.Language=id, got %q", m.deps.Config.UI.Language)
 	}
 	idView := m.View()
-	if !strings.Contains(idView, "[5:Pengaturan]") || !strings.Contains(idView, "Bahasa Sistem") || !strings.Contains(idView, "Bahasa Subtitle") {
-		t.Fatalf("expected Indonesian Settings UI with Language System & Sub Language, got:\n%s", idView)
+	if !strings.Contains(idView, "[5:Pengaturan]") || !strings.Contains(idView, "Bahasa Sistem") || !strings.Contains(idView, "Bahasa subtitle") {
+		t.Fatalf("expected Indonesian Settings UI with Language System & Subtitle language, got:\n%s", idView)
 	}
 
+	// Default Subtitles.Languages starts at English; first Enter switches to Indonesian (fallback: English).
 	m.settingsItemCursor = 1
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if len(m.deps.Config.Subtitles.Languages) == 0 || m.deps.Config.Subtitles.Languages[0] != "en" {
-		t.Fatalf("expected Subtitles.Languages[0]=en after toggle, got %v", m.deps.Config.Subtitles.Languages)
+	if len(m.deps.Config.Subtitles.Languages) < 3 || m.deps.Config.Subtitles.Languages[0] != "id" {
+		t.Fatalf("expected Subtitles.Languages=[id ind en eng] after first toggle, got %v", m.deps.Config.Subtitles.Languages)
 	}
 
 	// Reload config.toml from disk to ensure persistence.
 	reloaded, err := config.Load(paths.ConfigFile)
-	if err != nil || reloaded.UI.Language != "id" || len(reloaded.Subtitles.Languages) == 0 || reloaded.Subtitles.Languages[0] != "en" {
-		t.Fatalf("expected persisted UI.Language=id and Subtitles.Languages=en, got ui=%+v subs=%+v err=%v", reloaded.UI, reloaded.Subtitles, err)
+	if err != nil || reloaded.UI.Language != "id" || len(reloaded.Subtitles.Languages) < 3 || reloaded.Subtitles.Languages[0] != "id" {
+		t.Fatalf("expected persisted UI.Language=id and Subtitles.Languages=id, got ui=%+v subs=%+v err=%v", reloaded.UI, reloaded.Subtitles, err)
 	}
 
-	// Toggle Sub Language back to Indonesian (fallback: English).
+	// Toggle Subtitle language back to English.
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if len(m.deps.Config.Subtitles.Languages) < 3 || m.deps.Config.Subtitles.Languages[0] != "id" {
-		t.Fatalf("expected Subtitles.Languages restored to [id ind en eng], got %v", m.deps.Config.Subtitles.Languages)
+	if len(m.deps.Config.Subtitles.Languages) == 0 || m.deps.Config.Subtitles.Languages[0] != "en" {
+		t.Fatalf("expected Subtitles.Languages restored to [en eng], got %v", m.deps.Config.Subtitles.Languages)
+	}
+
+	// Cycle Plugin language filter through preset options (category 2, item 3).
+	m.settingsCatCursor = int(catPlugins)
+	m.settingsItemCursor = 3
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.deps.Config.Plugin.LanguageFilter != "en,multi" {
+		t.Fatalf("expected Plugin.LanguageFilter=en,multi after cycling once, got %q", m.deps.Config.Plugin.LanguageFilter)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.deps.Config.Plugin.LanguageFilter != "id,multi" {
+		t.Fatalf("expected Plugin.LanguageFilter=id,multi after cycling twice, got %q", m.deps.Config.Plugin.LanguageFilter)
 	}
 
 	// Toggle Mouse via F2 and verify config persistence.
@@ -1643,8 +1656,21 @@ func TestSelectOnlineTracksForInjectionAndPrepareStreamSubtitles(t *testing.T) {
 			{URL: "https://cdn.example/id.srt", Lang: "id", Label: "Indonesian"},
 		},
 	}, nil, "")
-	if len(prepared) != 1 || prepared[0].Lang != "id" || prepared[0].Source != "Stream" {
-		t.Fatalf("expected curated stream subtitle [id] only, got %+v", prepared)
+	if len(prepared) != 1 || prepared[0].Lang != "en" || prepared[0].Source != "Stream" {
+		t.Fatalf("expected default curated stream subtitle [en] only, got %+v", prepared)
+	}
+
+	idSubCfg := config.Default().Subtitles
+	idSubCfg.Languages = []string{"id", "ind", "en", "eng"}
+	preparedID := prepareStreamSubtitles(context.Background(), nil, idSubCfg, domain.StreamSource{
+		Subtitles: []domain.SubtitleTrack{
+			{URL: "https://cdn.example/en.srt", Lang: "en", Label: "English"},
+			{URL: "https://cdn.example/pt.srt", Lang: "pt", Label: "Portuguese"},
+			{URL: "https://cdn.example/id.srt", Lang: "id", Label: "Indonesian"},
+		},
+	}, nil, "")
+	if len(preparedID) != 1 || preparedID[0].Lang != "id" || preparedID[0].Source != "Stream" {
+		t.Fatalf("expected Indonesian-configured curated stream subtitle [id] only, got %+v", preparedID)
 	}
 }
 
@@ -1864,5 +1890,154 @@ func TestGroupStreamsByQualityTorrentDedupeAndSeedersSort(t *testing.T) {
 	}
 	if got[3].Server != "LowSeed" || got[3].Seeders != 3 {
 		t.Fatalf("expected lowest seeder torrent last, got %+v", got[3])
+	}
+}
+
+func TestReposTabShowsRepoPluginsAndBlocksIndividualDelete(t *testing.T) {
+	pm := plugin.NewManager(2*time.Second, 2*time.Second, 2, false)
+	m := NewModel(AppDeps{Config: config.Default(), Plugins: pm})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	m.activeTab = TabRepos
+
+	repoURL := "https://example.com/repo.json"
+	m.repos = []domain.RepoRecord{{
+		URL:  repoURL,
+		Name: "Community Repo",
+		Plugins: []domain.RepoPluginEntry{
+			{ID: "repo.p1", Name: "Repo Plugin One", Version: "1.0.0", Lang: "en", Categories: []string{"movie"}, URL: "https://example.com/p1.js", SHA256: "abc"},
+			{ID: "repo.p2", Name: "Repo Plugin Two", Version: "1.2.0", Lang: "multi", Categories: []string{"anime"}, URL: "https://example.com/p2.js", SHA256: "def"},
+		},
+	}}
+	m.pluginStates = []domain.PluginState{
+		{ID: "repo.p1", Name: "Repo Plugin One", Version: "1.0.0", Enabled: true, RepoURL: repoURL, SHA256: "abc"},
+		{ID: "stremio.direct", Kind: "stremio", Name: "Direct Stremio", Version: "1.0.0", Enabled: true, SourceURL: "https://stremio.example/manifest.json"},
+	}
+	m.repoCursor = 0
+
+	rows := m.reposRows()
+	if len(rows) != 2 || !rows[0].isRepo || rows[1].isRepo {
+		t.Fatalf("expected left pane to list 1 repo + 1 direct plugin only, got %+v", rows)
+	}
+
+	view := m.View()
+	if !strings.Contains(view, "Direct Plugins (1):") || !strings.Contains(view, "Direct Stremio") {
+		t.Fatalf("expected Direct Plugins section with Direct Stremio, got:\n%s", view)
+	}
+	if !strings.Contains(view, "Repo Plugin One") || !strings.Contains(view, "Repo Plugin Two") {
+		t.Fatalf("expected right pane to list both plugins from selected repository, got:\n%s", view)
+	}
+
+	// Press Enter on the repository row to focus the right pane plugin list.
+	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.focus != focusDetail {
+		t.Fatalf("expected Enter on repo row to focus detail pane, got focus=%v", m.focus)
+	}
+
+	// Pressing 'd' on a repo plugin must NOT delete it and should explain enable/disable-only rule.
+	_, delBlockedCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	if !strings.Contains(m.statusMsg, "enabled/disabled") {
+		t.Fatalf("expected repo plugin delete blocked notice, got status=%q (cmd=%v)", m.statusMsg, delBlockedCmd)
+	}
+
+	// Pressing Space on installed Repo Plugin One dispatches toggle command.
+	_, toggleCmd := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	if toggleCmd == nil {
+		t.Fatalf("expected Space on installed repo plugin to dispatch toggle command")
+	}
+
+	// Move down to uninstalled Repo Plugin Two and press Enter to install.
+	m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	if m.repoDetailCursor != 1 {
+		t.Fatalf("expected repoDetailCursor=1, got %d", m.repoDetailCursor)
+	}
+	_, installCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if installCmd == nil {
+		t.Fatalf("expected Enter on uninstalled repo plugin to dispatch install command")
+	}
+
+	// Move back left and press 'd' on the Repository row to dispatch DeleteRepo.
+	m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	if m.focus != focusMaster {
+		t.Fatalf("expected Left arrow to return focus to master pane")
+	}
+	_, delRepoCmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	if delRepoCmd == nil {
+		t.Fatalf("expected 'd' on repo row to dispatch DeleteRepo command")
+	}
+}
+
+func TestHardsubAutoHidesSubtitleControlsAndSkipsInjection(t *testing.T) {
+	// 1. prepareStreamSubtitles returns nil for Hardsub streams.
+	pinned := domain.SubtitleTrack{URL: "https://sub.example/id.srt", Lang: "id", Label: "ID"}
+	if got := prepareStreamSubtitles(context.Background(), nil, config.Default().Subtitles, domain.StreamSource{
+		URL:       "https://cdn.example/hardsub.m3u8",
+		Hardsub:   true,
+		Subtitles: []domain.SubtitleTrack{pinned},
+	}, &pinned, subtitleTrackKey(pinned)); len(got) != 0 {
+		t.Fatalf("expected prepareStreamSubtitles to return nil for hardsub stream, got %+v", got)
+	}
+
+	// 2. Detail view hides [Sub s] and blocks s/S while playingHardsub is true, and restores for softsub.
+	m := NewModel(AppDeps{Config: config.Default()})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
+	m.activeTab = TabHome
+	m.details = domain.MediaDetails{ID: "lk21-1", Title: "Hardsub Movie", MediaType: domain.MediaMovie}
+	m.detProvider = "lk21"
+
+	m.playing = true
+	m.playingHardsub = true
+	var hits []hitRegion
+	detHard := m.renderDetailPane(rect{x: 0, y: 0, w: 56, h: 20}, &hits)
+	if strings.Contains(detHard, "[Sub s]") {
+		t.Fatalf("expected [Sub s] to be hidden during hardsub playback, got:\n%s", detHard)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	if m.modal == modalSubtitles {
+		t.Fatalf("expected 's' not to open modalSubtitles during hardsub playback")
+	}
+
+	m.playingHardsub = false
+	hits = nil
+	detSoft := m.renderDetailPane(rect{x: 0, y: 0, w: 56, h: 20}, &hits)
+	if !strings.Contains(detSoft, "[Sub s]") {
+		t.Fatalf("expected [Sub s] to be shown during softsub playback, got:\n%s", detSoft)
+	}
+	m.playing = false
+
+	// 3. Stream modal hides S: sub and blocks 'S' on hardsub tiers, while allowing 'S' on softsub tiers.
+	m.modal = modalStreams
+	m.streamProvider = "lk21"
+	m.streamDetails = m.details
+	m.streamEp = domain.Episode{EpisodeKey: "main", Title: "Movie"}
+	m.streamAllSources = []domain.StreamSource{
+		{URL: "https://cdn.example/hs.m3u8", Quality: 1080, QualityLabel: "1080p", Format: "hls", Server: "LK21 P2P", Hardsub: true},
+		{URL: "https://cdn.example/ss.m3u8", Quality: 720, QualityLabel: "720p", Format: "hls", Server: "SoftCDN", Hardsub: false},
+	}
+	m.streamGroups, _ = groupStreamsByQuality(m.streamAllSources, 0)
+	m.streamTierCursor = 0 // 1080p (hardsub only)
+	m.streamServerExpanded = true
+	m.streamServerCursor = 0
+
+	modalHardView, _ := m.renderModalOverlay(120, 34)
+	if !strings.Contains(modalHardView, "[Hardsub]") {
+		t.Fatalf("expected [Hardsub] badge in stream modal, got:\n%s", modalHardView)
+	}
+	if strings.Contains(m.contextualHints("on"), "[S] sub") || strings.Contains(modalHardView, "S: sub") {
+		t.Fatalf("expected subtitle hint to be hidden on hardsub stream, footer=%q modal=\n%s", m.contextualHints("on"), modalHardView)
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	if m.modal != modalStreams {
+		t.Fatalf("expected 'S' on hardsub stream not to leave modalStreams, got modal=%v", m.modal)
+	}
+
+	// Switch to 720p softsub tier -> [S] sub returns in footer hints and 'S' opens modalSubtitles.
+	m.streamServerExpanded = false
+	m.streamTierCursor = 1
+	if !strings.Contains(m.contextualHints("on"), "[S] sub") {
+		t.Fatalf("expected '[S] sub' hint on softsub tier, got footer=%q", m.contextualHints("on"))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'S'}})
+	if m.modal != modalSubtitles {
+		t.Fatalf("expected 'S' on softsub tier to open modalSubtitles, got modal=%v", m.modal)
 	}
 }

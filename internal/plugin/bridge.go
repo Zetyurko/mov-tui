@@ -255,6 +255,7 @@ func installBridges(ctx context.Context, vm *goja.Runtime, client *http.Client, 
 		resObj := vm.NewObject()
 		_ = resObj.Set("status", resp.StatusCode)
 		_ = resObj.Set("headers", hdrs)
+		_ = resObj.Set("setCookies", resp.Header.Values("Set-Cookie"))
 		_ = resObj.Set("body", bodyStr)
 		_ = resObj.Set("finalUrl", finalURL)
 		_ = resObj.Set("bodyBase64", func(goja.FunctionCall) goja.Value {

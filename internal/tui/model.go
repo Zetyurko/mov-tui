@@ -240,10 +240,12 @@ type Model struct {
 	libVP        listViewport
 
 	// Repos & Plugins state
-	repos          []domain.RepoRecord
-	pluginStates   []domain.PluginState
-	repoCursor     int
-	reposVP        listViewport
+	repos            []domain.RepoRecord
+	pluginStates     []domain.PluginState
+	repoCursor       int
+	reposVP          listViewport
+	repoDetailCursor int
+	repoDetailVP     listViewport
 	repoInput      textinput.Model
 	pendingRepoMF  *domain.RepoManifest
 	pendingRepoURL string
@@ -280,6 +282,7 @@ type Model struct {
 	activeIPC      *player.IPCController
 	playingEp      domain.Episode
 	playingDetails domain.MediaDetails
+	playingHardsub bool
 	playLoad       playLoadState
 
 	// Settings tab, diagnostics, edit & confirm modals

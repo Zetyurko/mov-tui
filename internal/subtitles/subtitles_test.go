@@ -330,6 +330,53 @@ func TestNormalizeLangAliases(t *testing.T) {
 	}
 }
 
+func TestPrimaryLangAndEnglishFallback(t *testing.T) {
+	if got := PrimaryLang(nil); got != "en" {
+		t.Fatalf("PrimaryLang(nil) = %q, want en", got)
+	}
+	if got := PrimaryLang([]string{"en", "eng"}); got != "en" {
+		t.Fatalf("PrimaryLang([en eng]) = %q, want en", got)
+	}
+	if got := PrimaryLang([]string{"id", "ind", "en", "eng"}); got != "id" {
+		t.Fatalf("PrimaryLang([id ind en eng]) = %q, want id", got)
+	}
+	if got := PrimaryLang([]string{"ja", "jpn", "en", "eng"}); got != "ja" {
+		t.Fatalf("PrimaryLang([ja jpn en eng]) = %q, want ja", got)
+	}
+
+	tracksWithBoth := []domain.SubtitleTrack{
+		{URL: "https://sub.example/id.srt", Lang: "id", Label: "Indo"},
+		{URL: "https://sub.example/en.srt", Lang: "en", Label: "English"},
+	}
+	idCurated := CurateTracksForPreferred(tracksWithBoth, []string{"id", "ind", "en", "eng"})
+	if len(idCurated) != 1 || idCurated[0].Lang != "id" {
+		t.Fatalf("expected only id track when id exists, got %+v", idCurated)
+	}
+
+	tracksEnOnly := []domain.SubtitleTrack{
+		{URL: "https://sub.example/en.srt", Lang: "en", Label: "English"},
+		{URL: "https://sub.example/fr.srt", Lang: "fr", Label: "French"},
+	}
+	idFallback := CurateTracksForPreferred(tracksEnOnly, []string{"id", "ind", "en", "eng"})
+	if len(idFallback) != 1 || idFallback[0].Lang != "en" {
+		t.Fatalf("expected non-English primary to fall back to English, got %+v", idFallback)
+	}
+
+	enCurated := CurateTracksForPreferred(tracksWithBoth, []string{"en", "eng"})
+	if len(enCurated) != 1 || enCurated[0].Lang != "en" {
+		t.Fatalf("expected English primary to keep only en track, got %+v", enCurated)
+	}
+
+	tracksIdOnly := []domain.SubtitleTrack{
+		{URL: "https://sub.example/id.srt", Lang: "id", Label: "Indo"},
+		{URL: "https://sub.example/fr.srt", Lang: "fr", Label: "French"},
+	}
+	enNoIdFallback := CurateTracksForPreferred(tracksIdOnly, []string{"en", "eng"})
+	if len(enNoIdFallback) != 2 {
+		t.Fatalf("expected English primary not to fall back specifically to id, got %+v", enNoIdFallback)
+	}
+}
+
 func TestLiveIndonesianSubtitlesSmoke(t *testing.T) {
 	if os.Getenv("MOV_TUI_LIVE_AGG") == "" {
 		t.Skip("set MOV_TUI_LIVE_AGG=1 to run live subtitle smoke test")

@@ -134,6 +134,7 @@ type StreamSource struct {
 	Server       string            `json:"server,omitempty"`
 	Format       string            `json:"format"` // "mp4" | "hls" | "dash" | "embed" | "torrent"
 	Audio        string            `json:"audio,omitempty"`
+	Hardsub      bool              `json:"hardsub,omitempty"`
 	Headers      map[string]string `json:"headers,omitempty"`
 	Subtitles    []SubtitleTrack   `json:"subtitles,omitempty"`
 	InfoHash     string            `json:"infoHash,omitempty"`
@@ -279,10 +280,12 @@ type RepoExtractorEntry struct {
 
 // RepoRecord stores an added repository in DataDir/repos.json.
 type RepoRecord struct {
-	URL         string    `json:"url"`
-	Name        string    `json:"name"`
-	Description string    `json:"description,omitempty"`
-	UpdatedAt   time.Time `json:"updatedAt"`
+	URL         string               `json:"url"`
+	Name        string               `json:"name"`
+	Description string               `json:"description,omitempty"`
+	Plugins     []RepoPluginEntry    `json:"plugins,omitempty"`
+	Extractors  []RepoExtractorEntry `json:"extractors,omitempty"`
+	UpdatedAt   time.Time            `json:"updatedAt"`
 }
 
 // PluginState tracks disk-backed plugin enablement and provenance in plugins-state.json.

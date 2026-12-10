@@ -304,3 +304,108 @@ func TestAddSourceSupportsStremioManifestAndSync(t *testing.T) {
 		t.Fatalf("expected manual JS plugin added as non-local managed plugin, got res=%+v err=%v", jsRes, err)
 	}
 }
+
+func TestSyncAllUpdatesRepoPluginsAndDeleteRepoCascade(t *testing.T) {
+	paths := config.ResolvePaths(t.TempDir(), t.TempDir(), t.TempDir())
+	mgr := NewManager(paths, 5*time.Second, true)
+
+	jsV1 := `plugin.register({
+  id: "demo.sync",
+  name: "Demo Sync",
+  version: "1.0.0",
+  apiVersion: 1,
+  lang: "en",
+  getHome(page) { return { items: [] }; },
+  search(q, page) { return { items: [] }; },
+  getDetails(id) { return { id: id, title: "Demo v1" }; },
+  getEpisodes(id, page) { return { items: [] }; },
+  getStreams(id, ep) { return []; }
+});`
+	jsV2 := strings.ReplaceAll(jsV1, "1.0.0", "1.1.0")
+	jsV2 = strings.ReplaceAll(jsV2, "Demo v1", "Demo v2")
+
+	shaV1 := sha256Hex(jsV1)
+	shaV2 := sha256Hex(jsV2)
+
+	var useV2 bool
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/plugin.js":
+			if useV2 {
+				_, _ = w.Write([]byte(jsV2))
+			} else {
+				_, _ = w.Write([]byte(jsV1))
+			}
+		case "/repo.json":
+			ver, sha := "1.0.0", shaV1
+			if useV2 {
+				ver, sha = "1.1.0", shaV2
+			}
+			mf := domain.RepoManifest{
+				Name:            "Sync Test Repo",
+				ManifestVersion: 1,
+				Plugins: []domain.RepoPluginEntry{{
+					APIVersion: 1,
+					ID:         "demo.sync",
+					Name:       "Demo Sync",
+					Version:    ver,
+					Lang:       "en",
+					Categories: []string{"movie"},
+					URL:        srv.URL + "/plugin.js",
+					SHA256:     sha,
+				}},
+			}
+			_ = json.NewEncoder(w).Encode(mf)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	repoURL := srv.URL + "/repo.json"
+	mf, err := mgr.AddRepo(context.Background(), repoURL)
+	if err != nil {
+		t.Fatalf("AddRepo failed: %v", err)
+	}
+	repos, err := mgr.ListRepos()
+	if err != nil || len(repos) != 1 || len(repos[0].Plugins) != 1 {
+		t.Fatalf("expected persisted repo plugins in RepoRecord, got %+v err=%v", repos, err)
+	}
+
+	if _, err := mgr.InstallPlugin(context.Background(), repoURL, mf.Plugins[0], false); err != nil {
+		t.Fatalf("InstallPlugin failed: %v", err)
+	}
+	// Disable the plugin before syncing to verify SyncAll preserves Enabled=false.
+	if err := mgr.SetPluginEnabled("demo.sync", false); err != nil {
+		t.Fatalf("SetPluginEnabled failed: %v", err)
+	}
+
+	// Repo-owned plugins cannot be deleted individually.
+	if err := mgr.RemovePlugin("demo.sync"); err == nil || !strings.Contains(err.Error(), "belongs to repository") {
+		t.Fatalf("expected RemovePlugin to reject repo-owned plugin, got %v", err)
+	}
+
+	// Publish v2 on server and run SyncAll.
+	useV2 = true
+	syncRes, err := mgr.SyncAll(context.Background())
+	if err != nil || syncRes.ReposSynced != 1 || syncRes.PluginsUpdated != 1 || len(syncRes.Warnings) != 0 {
+		t.Fatalf("expected SyncAll to update 1 plugin cleanly, got res=%+v err=%v", syncRes, err)
+	}
+	st, err := mgr.LoadState()
+	if err != nil || len(st.Plugins) != 1 {
+		t.Fatalf("expected 1 plugin in state after SyncAll, got %+v err=%v", st.Plugins, err)
+	}
+	if st.Plugins[0].Version != "1.1.0" || st.Plugins[0].SHA256 != shaV2 || st.Plugins[0].Enabled {
+		t.Fatalf("expected updated v1.1.0 with Enabled=false preserved, got %+v", st.Plugins[0])
+	}
+
+	// DeleteRepo removes the repo and cascades deletion to plugins owned by it.
+	if err := mgr.DeleteRepo(repoURL); err != nil {
+		t.Fatalf("DeleteRepo failed: %v", err)
+	}
+	stAfter, err := mgr.LoadState()
+	if err != nil || len(stAfter.Plugins) != 0 {
+		t.Fatalf("expected repo-owned plugin uninstalled on DeleteRepo, got %+v err=%v", stAfter.Plugins, err)
+	}
+}

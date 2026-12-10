@@ -444,3 +444,54 @@ plugin.register({
 		t.Fatalf("got streams %+v, want URL %q", streams, wantURL)
 	}
 }
+
+func TestJSProviderHardsubFlagAndSetCookiesBridge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "XSRF-TOKEN=abc123; Path=/")
+		w.Header().Add("Set-Cookie", "kurama_session=xyz789; Path=/")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	jsSrc := fmt.Sprintf(`
+plugin.register({
+	apiVersion: 1,
+	id: "hardsub-cookie-test",
+	name: "Hardsub Cookie Test",
+	version: "1.0.0",
+	lang: "id",
+	categories: ["anime"],
+	capabilities: { home: false },
+	search: function() { return { items: [], nextPage: "" }; },
+	getDetails: function(id) { return { id: id, title: "T", mediaType: "anime" }; },
+	getEpisodes: function() { return { items: [], nextPage: "" }; },
+	getStreams: function() {
+		var res = http.get(%q);
+		var cookies = res.setCookies || [];
+		return [{
+			url: "https://cdn.example/hardsub.mp4",
+			format: "mp4",
+			quality: 1080,
+			hardsub: true,
+			server: "Cookies:" + cookies.length
+		}];
+	}
+});`, srv.URL)
+
+	p, err := CompileJSProvider("hardsub-cookie-test.js", jsSrc, SandboxOptions{
+		ExecTimeout:  3 * time.Second,
+		HTTPTimeout:  3 * time.Second,
+		AllowPrivate: true,
+	})
+	if err != nil {
+		t.Fatalf("CompileJSProvider failed: %v", err)
+	}
+	streams, err := p.GetStreams(context.Background(), "1", "1")
+	if err != nil {
+		t.Fatalf("GetStreams failed: %v", err)
+	}
+	if len(streams) != 1 || !streams[0].Hardsub || streams[0].Server != "Cookies:2" {
+		t.Fatalf("unexpected hardsub/setCookies stream result: %+v", streams)
+	}
+}

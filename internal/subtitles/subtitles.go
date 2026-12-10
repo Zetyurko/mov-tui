@@ -1215,22 +1215,16 @@ func CanonicalLangDisplay(lang string) string {
 	}
 }
 
-// PrimaryLang returns the primary subtitle language code ("id", "en", etc.) from preferredLangs,
-// defaulting to "id" if empty.
+// PrimaryLang returns the primary subtitle language code ("en", "id", etc.) from preferredLangs,
+// defaulting to "en" if empty.
 func PrimaryLang(preferredLangs []string) string {
-	for _, raw := range preferredLangs {
-		norm := NormalizeLang(raw)
-		if norm == "id" || norm == "en" {
-			return norm
-		}
-	}
 	for _, raw := range preferredLangs {
 		norm := NormalizeLang(raw)
 		if norm != "" && norm != "und" {
 			return norm
 		}
 	}
-	return "id"
+	return "en"
 }
 
 // CurateTracksForPreferred filters tracks to the user's primary subtitle language,

@@ -523,3 +523,46 @@ func TestBuildMpvArgsIncludesAudioLangs(t *testing.T) {
 		t.Fatalf("expected --slang flag in mpv args, got: %v", args)
 	}
 }
+
+func TestBuildMpvArgsHardsubAndHLSExtensions(t *testing.T) {
+	hardsubArgs := BuildMpvArgs(domain.StreamSource{
+		URL:     "https://cdn.example/master.m3u8",
+		Format:  "hls",
+		Hardsub: true,
+		Subtitles: []domain.SubtitleTrack{
+			{URL: "https://cdn.example/sub.vtt", Lang: "en"},
+		},
+	}, `\\.\pipe\test`, PlayOptions{
+		SubLangs: []string{"en", "id"},
+		SubScale: 1.2,
+		SubDelay: 0.5,
+	})
+	joinedHard := strings.Join(hardsubArgs, " ")
+	if !strings.Contains(joinedHard, "--demuxer-lavf-o=allowed_extensions=ALL") {
+		t.Fatalf("expected HLS demuxer allowed_extensions=ALL, got: %v", hardsubArgs)
+	}
+	if !strings.Contains(joinedHard, "--sid=no") {
+		t.Fatalf("expected --sid=no for hardsub stream, got: %v", hardsubArgs)
+	}
+	if strings.Contains(joinedHard, "--slang=") || strings.Contains(joinedHard, "--sub-file=") || strings.Contains(joinedHard, "--sub-scale=") || strings.Contains(joinedHard, "--sub-delay=") {
+		t.Fatalf("expected no subtitle flags for hardsub stream, got: %v", hardsubArgs)
+	}
+
+	softsubArgs := BuildMpvArgs(domain.StreamSource{
+		URL:     "https://cdn.example/video.mp4",
+		Format:  "mp4",
+		Hardsub: false,
+		Subtitles: []domain.SubtitleTrack{
+			{URL: "https://cdn.example/sub.vtt", Lang: "en"},
+		},
+	}, `\\.\pipe\test`, PlayOptions{
+		SubLangs: []string{"en"},
+	})
+	joinedSoft := strings.Join(softsubArgs, " ")
+	if strings.Contains(joinedSoft, "--sid=no") {
+		t.Fatalf("did not expect --sid=no on softsub stream, got: %v", softsubArgs)
+	}
+	if !strings.Contains(joinedSoft, "--slang=en") || !strings.Contains(joinedSoft, "--sub-file=https://cdn.example/sub.vtt") {
+		t.Fatalf("expected softsub flags to be preserved, got: %v", softsubArgs)
+	}
+}

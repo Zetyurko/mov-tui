@@ -203,6 +203,14 @@ func (c *IPCController) LoadFile(src domain.StreamSource, opts LoadFileOptions) 
 	}
 	_ = c.SetProperty("http-header-fields", headerFields)
 	_ = c.SetProperty("sub-files", []string{})
+	if strings.EqualFold(src.Format, "hls") || strings.Contains(strings.ToLower(src.URL), ".m3u8") {
+		_ = c.SetProperty("demuxer-lavf-o", "allowed_extensions=ALL")
+	}
+	if src.Hardsub {
+		_ = c.SetProperty("sid", "no")
+	} else {
+		_ = c.SetProperty("sid", "auto")
+	}
 
 	if err := c.SendCommand("loadfile", src.URL, "replace"); err != nil {
 		return err

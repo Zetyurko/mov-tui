@@ -63,10 +63,40 @@ type settingRow struct {
 }
 
 func (m *Model) subLanguageCode() string {
-	if subtitles.PrimaryLang(m.deps.Config.Subtitles.Languages) == "en" {
-		return "en"
+	return subtitles.PrimaryLang(m.deps.Config.Subtitles.Languages)
+}
+
+func (m *Model) subLanguageLabel() string {
+	code := m.subLanguageCode()
+	switch code {
+	case "en":
+		return "English"
+	case "id":
+		return m.tr("Indonesian (fallback: English)", "Indonesia (fallback: English)")
+	default:
+		return fmt.Sprintf("%s (fallback: English)", strings.ToUpper(code))
 	}
-	return "id"
+}
+
+func (m *Model) pluginLangFilterLabel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return m.tr("All languages", "Semua bahasa")
+	case "en,multi":
+		return "English + Multi (en,multi)"
+	case "id,multi":
+		return m.tr("Indonesian + Multi (id,multi)", "Indonesia + Multi (id,multi)")
+	case "en":
+		return m.tr("English only (en)", "Khusus English (en)")
+	case "id":
+		return m.tr("Indonesian only (id)", "Khusus Indonesia (id)")
+	case "multi":
+		return m.tr("Multi-language (multi)", "Multi-bahasa (multi)")
+	case "de,multi":
+		return m.tr("German + Multi (de,multi)", "Jerman + Multi (de,multi)")
+	default:
+		return strings.TrimSpace(raw)
+	}
 }
 
 func (m *Model) settingsCategories() []string {
@@ -195,10 +225,7 @@ func (m *Model) settingsItemsForCat(cat settingsCategoryID) []settingRow {
 		}
 
 	case catPlugins:
-		langFilter := strings.TrimSpace(cfg.Plugin.LanguageFilter)
-		if langFilter == "" {
-			langFilter = m.tr("All languages", "Semua bahasa")
-		}
+		langFilter := m.pluginLangFilterLabel(cfg.Plugin.LanguageFilter)
 		return []settingRow{
 			{
 				id:     "plugin_timeout",
@@ -221,11 +248,10 @@ func (m *Model) settingsItemsForCat(cat settingsCategoryID) []settingRow {
 				kind:  settingKindToggle,
 			},
 			{
-				id:     "plugin_lang_filter",
-				label:  m.tr("Plugin language filter", "Filter bahasa plugin"),
-				value:  langFilter,
-				kind:   settingKindText,
-				target: editPluginLangFilter,
+				id:    "plugin_lang_filter",
+				label: m.tr("Plugin language filter", "Filter bahasa plugin"),
+				value: langFilter,
+				kind:  settingKindCycle,
 			},
 			{
 				id:    "clear_cache",
@@ -328,10 +354,6 @@ func (m *Model) settingsItemsForCat(cat settingsCategoryID) []settingRow {
 		if m.isID() {
 			uiLangVal = "Bahasa Indonesia"
 		}
-		subLangVal := m.tr("Indonesian (fallback: English)", "Indonesia (fallback: English)")
-		if m.subLanguageCode() == "en" {
-			subLangVal = "English"
-		}
 		return []settingRow{
 			{
 				id:    "ui_language",
@@ -341,8 +363,8 @@ func (m *Model) settingsItemsForCat(cat settingsCategoryID) []settingRow {
 			},
 			{
 				id:    "sub_language",
-				label: m.tr("Sub Language", "Bahasa Subtitle"),
-				value: subLangVal,
+				label: m.tr("Subtitle language", "Bahasa subtitle"),
+				value: m.subLanguageLabel(),
 				kind:  settingKindCycle,
 			},
 		}
@@ -662,7 +684,7 @@ func (m *Model) stepSelectedSetting(delta int) tea.Cmd {
 		m.deps.Config.UI.Theme = cycleStringOption(opts, m.deps.Config.UI.Theme, delta)
 		return m.saveConfigAndApply(false)
 	case "plugin_lang_filter":
-		opts := []string{"", "en,multi", "id,multi", "en", "id"}
+		opts := []string{"", "en,multi", "id,multi", "en", "id", "multi", "de,multi"}
 		m.deps.Config.Plugin.LanguageFilter = cycleStringOption(opts, m.deps.Config.Plugin.LanguageFilter, delta)
 		return m.saveConfigAndApply(false)
 	case "ui_language":
@@ -675,15 +697,15 @@ func (m *Model) stepSelectedSetting(delta int) tea.Cmd {
 		}
 		return tea.Batch(m.saveConfigAndApply(false), m.setStatus(status))
 	case "sub_language":
-		opts := []string{"id", "en"}
+		opts := []string{"en", "id"}
 		next := cycleStringOption(opts, m.subLanguageCode(), delta)
 		var status string
 		if next == "en" {
 			m.deps.Config.Subtitles.Languages = []string{"en", "eng"}
-			status = m.tr("Sub Language set to English", "Bahasa Subtitle diubah ke English")
+			status = m.tr("Subtitle language set to English", "Bahasa subtitle diubah ke English")
 		} else {
 			m.deps.Config.Subtitles.Languages = []string{"id", "ind", "en", "eng"}
-			status = m.tr("Sub Language set to Indonesian (fallback: English)", "Bahasa Subtitle diubah ke Indonesia (fallback: English)")
+			status = m.tr("Subtitle language set to Indonesian (fallback: English)", "Bahasa subtitle diubah ke Indonesia (fallback: English)")
 		}
 		m.subCacheKey = ""
 		m.subTracks = nil
@@ -977,6 +999,7 @@ func (m *Model) launchPlayChain(providerID string, det domain.MediaDetails, epis
 	}
 	m.streamServerExpanded = false
 	m.playing = true
+	m.playingHardsub = len(ordered) > 0 && ordered[0].Hardsub
 	m.playingDetails = det
 	m.playingEp = ep
 	m.loading = true

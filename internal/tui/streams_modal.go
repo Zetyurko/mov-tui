@@ -168,6 +168,9 @@ func mergeTorrentStream(a, b domain.StreamSource) domain.StreamSource {
 	if len(primary.Subtitles) == 0 && len(secondary.Subtitles) > 0 {
 		primary.Subtitles = append([]domain.SubtitleTrack(nil), secondary.Subtitles...)
 	}
+	if primary.Hardsub && !secondary.Hardsub && len(secondary.Subtitles) > 0 {
+		primary.Hardsub = false
+	}
 	if len(secondary.Trackers) > 0 {
 		seen := make(map[string]struct{}, len(primary.Trackers)+len(secondary.Trackers))
 		merged := make([]string, 0, len(primary.Trackers)+len(secondary.Trackers))
@@ -483,6 +486,9 @@ func (m *Model) handleStreamModalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case key.Matches(msg, m.keys.Subtitles):
+		if m.focusedStreamIsHardsub() {
+			return m, nil
+		}
 		return m, m.openSubtitlesModal(modalStreams, false)
 
 	case key.Matches(msg, m.keys.Select):
@@ -552,4 +558,36 @@ func (m *Model) confirmStreamSelection() (tea.Model, tea.Cmd) {
 	}
 	m.modal = modalNone
 	return m, m.launchPlayChain(m.streamProvider, m.streamDetails, append([]domain.Episode(nil), m.episodes...), m.streamEp, ordered, resumeAt)
+}
+
+func (m *Model) focusedStreamIsHardsub() bool {
+	if m.modal != modalStreams || m.streamTierCursor < 0 || m.streamTierCursor >= len(m.streamGroups) {
+		return false
+	}
+	sources := m.streamGroups[m.streamTierCursor].sources
+	if len(sources) == 0 {
+		return false
+	}
+	if m.streamServerExpanded {
+		if m.streamServerCursor >= 0 && m.streamServerCursor < len(sources) {
+			return sources[m.streamServerCursor].Hardsub
+		}
+		return false
+	}
+	for _, s := range sources {
+		if !s.Hardsub {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Model) subtitlesHidden() bool {
+	if m.playing {
+		return m.playingHardsub
+	}
+	if m.modal == modalStreams {
+		return m.focusedStreamIsHardsub()
+	}
+	return false
 }
